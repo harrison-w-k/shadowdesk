@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShadowDesk Setup</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/ui.css">
+<style>
+  #projector-state { margin-bottom: 12px; }
+  #cam-name { font-size: 12.5px; margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  input[type=number] { width: 96px; }
+</style>
+</head>
+<body>
+<header class="topbar" data-page="setup"></header>
+<script src="/static/icons.js"></script>
+<script src="/static/ui.js"></script>
+
+<main class="layout even">
+  <section class="card" id="projector-card">
+    <div class="card-head">
+      <h2>Projector</h2>
+      <span class="muted">size <b id="cfg-size">…</b></span>
+    </div>
+    <div id="projector-state" class="callout">Checking…</div>
+    <ul class="list" id="projectors"></ul>
+
+    <div class="row" style="margin-top:10px">
+      <button id="open-projector" class="primary" data-text="Open projector window" data-icon="projector">Open projector window</button>
+      <button id="find-displays" data-text="Find displays" data-icon="monitor">Find displays</button>
+    </div>
+    <ul class="list" id="screens"></ul>
+    <p class="note">Put the window on the projector and double-click it (or press F11) for fullscreen.
+      "Find displays" can place it on the right screen for you in Chrome or Edge. The size comes from
+      <code>--width</code>/<code>--height</code>: use the projector's native resolution.</p>
+
+    <h3>Test pattern</h3>
+    <div class="segmented" id="patterns" role="group" aria-label="Test pattern"></div>
+    <p class="note" id="pattern-hint"></p>
+  </section>
+
+  <section class="card" id="camera-card">
+    <div class="card-head">
+      <h2>Camera</h2>
+      <div class="row">
+        <select id="resolution" aria-label="Resolution">
+          <option value="">camera default</option>
+          <option value="640x480">640 × 480</option>
+          <option value="1280x720" selected>1280 × 720</option>
+          <option value="1920x1080">1920 × 1080</option>
+        </select>
+        <button id="scan" data-text="Scan" data-icon="search">Scan for cameras</button>
+        <button id="close-camera" data-text="Close" data-icon="close" disabled>Close</button>
+      </div>
+    </div>
+    <ul class="list" id="cameras"></ul>
+
+    <div class="media" style="margin-top:8px">
+      <img id="preview" alt="camera preview" hidden>
+      <div class="empty" id="preview-empty">No camera open. Scan for cameras, then open one.<br>
+        <span class="muted">Each camera is opened briefly while scanning, so its light may flash.</span></div>
+    </div>
+    <div id="cam-name" class="muted"></div>
+
+    <div class="tiles" style="margin-top:10px">
+      <div class="tile"><div class="label">Resolution</div><div class="value" id="t-res">—</div></div>
+      <div class="tile"><div class="label">Frame rate (aim 30)</div><div class="value" id="t-fps">—</div></div>
+      <div class="tile"><div class="label">Brightness</div><div class="value" id="t-bright">—</div></div>
+      <div class="tile" title="How much the brightness moved in the last 10 s. Large swings mean auto-exposure is on.">
+        <div class="label">Steadiness, 10 s</div><div class="value" id="t-drift">—</div></div>
+    </div>
+
+    <details class="fold" id="exposure" open>
+      <summary>Exposure, white balance and focus</summary>
+      <div class="row" style="margin-top:10px">
+        <button id="lock" class="primary" data-text="Lock" data-icon="lock" disabled>Lock them</button>
+        <button id="dialog" data-text="Driver settings" data-icon="sliders" disabled>Driver settings…</button>
+      </div>
+      <p class="note">Auto-exposure reacts to your hand and ruins shadow detection. After locking, wave a hand over
+        the desk: steadiness should stay within a few points. Webcams differ in what they honour; "Driver settings…"
+        opens the camera's own Windows dialog on this computer, the reliable way to lock them.</p>
+      <table id="controls" style="margin-top:8px">
+        <thead><tr><th>Control</th><th>Driver reports</th><th>Set to</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </details>
+  </section>
+</main>
+
+<script>
+  const PATTERN_HINTS = {
+    live: "Normal view: the desk with its elements and the pointer.",
+    white: "Full white: the brightest light for a strong shadow. Check for hot spots.",
+    black: "Black: shows how much room light reaches the desk. Darker is better.",
+    grid: "Grid every 100 projector pixels, red edge at the border. Check nothing is cut off and the sizes match.",
+    corners: "Calibration markers: all five should be inside the camera preview with some margin.",
+    colorbars: "Colour bars: check the projector's colours and that the camera isn't clipping white.",
+  };
+  let config = { projector: { width: 0, height: 0 }, patterns: [] };
+  let ws = null;
+  let currentPattern = "live";
+  let brightnessHistory = [];
+  let cameraOpen = false;
+
+  // ---------- projector ----------
+
+  const PATTERN_ICONS = {
+    live: "pointer",
+    white: "square_filled",
+    black: "square",
+    grid: "grid",
+    corners: "crosshair",
+    colorbars: "bars",
+  };
+
+  function renderPatterns() {
+    const box = $("patterns");
+    box.innerHTML = "";
+    for (const p of config.patterns) {
+      const b = document.createElement("button");
+      b.className = p === currentPattern ? "active" : "";
+      b.setAttribute("aria-pressed", p === currentPattern);
+      b.onclick = () => send({ type: "set_pattern", pattern: p });
+      setIcon(b, PATTERN_ICONS[p] || "star", p);
+      box.appendChild(b);
+    }
+    $("pattern-hint").textContent = PATTERN_HINTS[currentPattern] || "";
+  }
+
+  function renderProjectors(list) {
+    const ul = $("projectors"), state = $("projector-state");
+    ul.innerHTML = "";
+    if (!list.length) {
+      state.className = "callout warn";
+      state.innerHTML = "<b>No projector window open.</b> Open one, put it on the projector and make it fullscreen.";
+      return;
+    }
+    const W = config.projector.width, H = config.projector.height;
+    let allReady = true;
+    for (const p of list) {
+      const li = document.createElement("li");
+      if (!p.window) {
+        allReady = false;
+        li.innerHTML = `<b>Window #${p.id}</b> <span class="muted">connected, waiting for its size…</span>`;
+      } else {
+        const pw = Math.round(p.window.width * p.dpr), ph = Math.round(p.window.height * p.dpr);
+        const sw = Math.round(p.screen.width * p.dpr), sh = Math.round(p.screen.height * p.dpr);
+        const ready = pw === W && ph === H && p.fullscreen;
+        allReady &&= ready;
+        const problems = [];
+        if (!p.fullscreen) problems.push("Not fullscreen: double-click it or press F11.");
+        if (sw !== W || sh !== H) problems.push(`Its screen is ${sw}×${sh}, not ${W}×${H}. Is it on the projector, and is --width/--height right?`);
+        else if (pw !== W || ph !== H) problems.push("The window size differs from the projector size.");
+        li.innerHTML = `
+          <div class="row"><b>Window #${p.id}</b>
+            <span class="pill ${ready ? "ok" : "warn"}">${ready ? "ready" : "needs attention"}</span></div>
+          <div class="muted">window ${pw}×${ph} · screen ${sw}×${sh} · scaling ${Math.round(p.dpr * 100)}% ·
+            ${p.fullscreen ? "fullscreen" : "windowed"}</div>
+          ${problems.map((t) => `<div class="warn">${t}</div>`).join("")}`;
+      }
+      ul.appendChild(li);
+    }
+    state.className = "callout " + (allReady ? "ok" : "warn");
+    state.innerHTML = allReady ? "<b>Projector ready.</b> The window fills the projector at the right size."
+      : "<b>Almost there.</b> See below what to fix.";
+  }
+
+  function openProjector(screen) {
+    const features = screen
+      ? `popup,left=${screen.availLeft},top=${screen.availTop},width=${screen.availWidth},height=${screen.availHeight}`
+      : "popup,width=960,height=540";
+    const w = window.open("/projector", "shadowdesk-projector", features);
+    if (!w) toast("The browser blocked the popup. Allow popups for this page, or open /projector yourself.", true);
+  }
+
+  $("open-projector").onclick = () => openProjector(null);
+
+  $("find-displays").onclick = async () => {
+    const ul = $("screens");
+    if (!("getScreenDetails" in window)) {
+      ul.innerHTML = '<li class="muted">This browser can\'t list displays. Use Chrome or Edge, or drag the window yourself.</li>';
+      return;
+    }
+    try {
+      const details = await window.getScreenDetails();
+      const W = config.projector.width, H = config.projector.height;
+      ul.innerHTML = "";
+      details.screens.forEach((s, i) => {
+        const pw = Math.round(s.width * s.devicePixelRatio), ph = Math.round(s.height * s.devicePixelRatio);
+        const match = pw === W && ph === H;
+        const li = document.createElement("li");
+        li.className = "row";
+        li.style.justifyContent = "space-between";
+        li.innerHTML = `<span><b></b>${s.isPrimary ? " (main screen)" : ""}
+          <span class="muted">${pw}×${ph}</span>
+          ${match ? '<span class="pill ok">projector size</span>' : ""}</span>`;
+        li.querySelector("b").textContent = s.label || "Display " + (i + 1);
+        const b = document.createElement("button");
+        setIcon(b, "enter", "Open here", "Open here");
+        b.onclick = () => openProjector(s);
+        li.appendChild(b);
+        ul.appendChild(li);
+      });
+      if (details.screens.length === 1) {
+        ul.insertAdjacentHTML("beforeend",
+          '<li class="warn">Only one display found. Is the projector plugged in and set to "Extend" (Win+P)?</li>');
+      }
+    } catch (e) {
+      ul.innerHTML = `<li class="bad">Couldn't read displays: ${e.message}. Allow window management for this site.</li>`;
+    }
+  };
+
+  // ---------- websocket ----------
+
+  function send(msg) {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+    else toast("Not connected to the ShadowDesk server.", true);
+  }
+
+  function connect() {
+    ws = new WebSocket(`ws://${location.host}/ws?role=setup`);
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "hello") { currentPattern = msg.pattern; renderPatterns(); }
+      else if (msg.type === "pattern") { currentPattern = msg.pattern; renderPatterns(); }
+      else if (msg.type === "displays") renderProjectors(msg.projectors);
+      else if (msg.type === "error") toast(msg.error, true);
+    };
+    ws.onclose = () => setTimeout(connect, 1000);
+  }
+
+  // ---------- camera ----------
+
+  function setCameraOpen(open) {
+    if (open === cameraOpen) return;
+    cameraOpen = open;
+    $("close-camera").disabled = !open;
+    $("lock").disabled = !open;
+    $("dialog").disabled = !open;
+    const img = $("preview");
+    if (open) {
+      img.src = "/api/camera/stream?t=" + Date.now();
+      img.hidden = false;
+      $("preview-empty").hidden = true;
+      loadControls();
+    } else {
+      img.removeAttribute("src");  // closes the stream
+      img.hidden = true;
+      $("preview-empty").hidden = false;
+      $("controls").querySelector("tbody").innerHTML = "";
+      brightnessHistory = [];
+    }
+  }
+
+  function renderStatus(st) {
+    setCameraOpen(st.open);
+    const name = $("cam-name");
+    if (st.error) { name.className = "bad"; name.textContent = st.error; }
+    else { name.className = "muted"; name.textContent = st.open ? st.description : ""; name.title = st.description || ""; }
+    $("t-res").textContent = st.width ? `${st.width} × ${st.height}` : "—";
+    if (st.open) {
+      const cls = st.fps >= 25 ? "ok" : st.fps >= 15 ? "warn" : "bad";
+      $("t-fps").innerHTML = `<span class="${cls}">${st.fps.toFixed(1)} fps</span>`;
+    } else $("t-fps").textContent = "—";
+    if (st.brightness) {
+      const b = st.brightness;
+      $("t-bright").innerHTML = `${Math.round(b.mean)}<span class="muted">/255</span>` +
+        (b.clipped > 0.05 ? ` <span class="warn" title="share of clipped white">${Math.round(b.clipped * 100)}% clip</span>` : "");
+      brightnessHistory.push(b.mean);
+      if (brightnessHistory.length > 20) brightnessHistory.shift();
+      const range = Math.max(...brightnessHistory) - Math.min(...brightnessHistory);
+      $("t-drift").innerHTML = `<span class="${range > 8 ? "warn" : "ok"}">±${(range / 2).toFixed(1)}</span>`;
+    } else {
+      $("t-bright").textContent = "—";
+      $("t-drift").textContent = "—";
+    }
+  }
+
+  async function pollStatus() {
+    try { renderStatus(await api("/api/camera")); } catch { /* server down: the top bar shows it */ }
+    setTimeout(pollStatus, 500);
+  }
+
+  $("scan").onclick = async () => {
+    const ul = $("cameras");
+    $("scan").disabled = true;
+    ul.innerHTML = '<li class="muted">Scanning… this can take up to half a minute.</li>';
+    try {
+      const found = await api("/api/cameras");
+      ul.innerHTML = "";
+      const working = found.filter((c) => c.ok);
+      if (!working.length) {
+        ul.innerHTML = '<li class="bad">No camera delivered a frame. Check it is plugged in, and close other apps using it (Teams, Zoom, Camera).</li>';
+      }
+      for (const c of working) {
+        const li = document.createElement("li");
+        li.className = "row";
+        li.style.justifyContent = "space-between";
+        li.innerHTML = `<span><b></b> <span class="muted">${c.width}×${c.height}</span>
+          ${c.in_use ? '<span class="pill ok">open</span>' : ""}</span>`;
+        li.querySelector("b").textContent = c.name ? `${c.index}: ${c.name}` : `Camera ${c.index}`;  // names come from drivers: text, not HTML
+        const b = document.createElement("button");
+        b.className = c.in_use ? "" : "primary";
+        setIcon(b, "camera", c.in_use ? "Reopen" : "Open", c.in_use ? "Reopen" : "Open");
+        b.onclick = () => openCamera(c.index);
+        li.appendChild(b);
+        ul.appendChild(li);
+      }
+    } catch (e) {
+      ul.innerHTML = `<li class="bad">${e.message}</li>`;
+    } finally {
+      $("scan").disabled = false;
+    }
+  };
+
+  async function openCamera(index) {
+    const res = $("resolution").value;
+    const body = { index };
+    if (res) [body.width, body.height] = res.split("x").map(Number);
+    toast(`Opening camera ${index}…`);
+    try {
+      setCameraOpen(false);  // drop the old stream before the camera is reopened
+      const st = await api("/api/camera/open", { method: "POST", body });
+      renderStatus(st);
+      if (res && st.width && (st.width !== body.width || st.height !== body.height)) {
+        toast(`Asked for ${res}; the camera gave ${st.width}×${st.height}.`, true);
+      }
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+
+  $("close-camera").onclick = async () => renderStatus(await api("/api/camera/close", { method: "POST" }));
+
+  const CONTROL_LABELS = {
+    auto_exposure: "Auto exposure", exposure: "Exposure", auto_wb: "Auto white balance",
+    wb_temperature: "White balance (K)", autofocus: "Autofocus", focus: "Focus",
+    gain: "Gain", brightness: "Brightness",
+  };
+
+  function renderControls(controls, accepted = {}) {
+    const tbody = $("controls").querySelector("tbody");
+    tbody.innerHTML = "";
+    for (const [name, value] of Object.entries(controls)) {
+      const tr = document.createElement("tr");
+      const flag = name in accepted
+        ? (accepted[name] ? ' <span class="ok">accepted</span>' : ' <span class="bad">refused</span>') : "";
+      tr.innerHTML = `<td>${CONTROL_LABELS[name] || name}</td><td class="num">${value ?? "—"}${flag}</td>
+        <td><input type="number" step="any" value="${value ?? ""}" aria-label="${CONTROL_LABELS[name] || name}"></td><td></td>`;
+      const b = document.createElement("button");
+      setIcon(b, "check", "Set", "Set");
+      b.onclick = async () => {
+        const v = tr.querySelector("input").value;
+        if (v === "") return;
+        try {
+          const r = await api("/api/camera/controls", { method: "POST", body: { [name]: Number(v) } });
+          renderControls(r.controls, r.accepted);
+        } catch (e) { toast(e.message, true); }
+      };
+      tr.lastElementChild.appendChild(b);
+      tbody.appendChild(tr);
+    }
+  }
+
+  async function loadControls() {
+    try { renderControls((await api("/api/camera/controls")).controls); } catch (e) { toast(e.message, true); }
+  }
+
+  $("lock").onclick = async () => {
+    try {
+      const r = await api("/api/camera/lock", { method: "POST" });
+      renderControls(r.controls, r.accepted);
+      const refused = Object.entries(r.accepted).filter(([, ok]) => !ok).map(([n]) => CONTROL_LABELS[n]);
+      toast(refused.length ? `The driver refused: ${refused.join(", ")}. Try "Driver settings…".` : "Lock requested. Watch steadiness to confirm.", !!refused.length);
+    } catch (e) { toast(e.message, true); }
+  };
+
+  $("dialog").onclick = async () => {
+    try {
+      const r = await api("/api/camera/driver-dialog", { method: "POST" });
+      toast(r.opened ? "The driver dialog opened on this computer (it may be behind this window)." : "This camera driver has no settings dialog.", !r.opened);
+    } catch (e) { toast(e.message, true); }
+  };
+
+  // ---------- start ----------
+
+  (async () => {
+    config = await api("/api/config");
+    $("cfg-size").textContent = `${config.projector.width} × ${config.projector.height}`;
+    renderPatterns();
+    renderProjectors([]);
+    connect();
+    pollStatus();
+  })();
+</script>
+</body>
+</html>

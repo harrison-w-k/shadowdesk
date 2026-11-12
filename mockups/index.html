@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShadowDesk UI Mockups</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg:#121211; --rail:#181715; --card:#1d1c1a; --card2:#232220; --text:#ecebe8; --muted:#a19d97;
+  --line:#2f2d2a; --field:#252421; --accent:#e8573c; --accent-soft:#3b201a; --ok:#5cc97e; --warn:#f0a650;
+  --link:#79aef5; --son:#7fd4ff; --desk:#f6f4ee; --tile:#e4e1d8; --ink:#23211d;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg:#f1f0ed; --rail:#f8f7f5; --card:#fff; --card2:#f6f5f2; --text:#1c1b19; --muted:#6f6b66;
+  --line:#e2dfda; --field:#fff; --accent:#d9452b; --accent-soft:#fbe6e1; --ok:#1f7a3a; --warn:#a95a06;
+  --link:#1b62c9; --son:#2aa4e0; --desk:#fbfaf6; --tile:#e9e6dd;
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 system-ui,"Segoe UI",sans-serif; }
+.wrap { max-width:1280px; margin:0 auto; padding:24px 16px 64px; }
+header.page { display:flex; align-items:flex-end; gap:16px; flex-wrap:wrap; margin-bottom:18px; }
+header.page h1 { margin:0; font-size:22px; letter-spacing:-.01em; }
+header.page p { margin:2px 0 0; color:var(--muted); max-width:62ch; }
+.spacer { flex:1; }
+.tabs { display:flex; gap:4px; flex-wrap:wrap; margin-bottom:16px; }
+.tab, .iconbtn { border:1px solid var(--line); background:var(--card); color:var(--muted); padding:7px 13px; border-radius:99px; font:inherit; font-weight:600; cursor:pointer; }
+.tab[aria-selected="true"] { color:var(--text); background:var(--card2); box-shadow:inset 0 0 0 1px var(--accent); }
+.panel { display:none; } .panel.on { display:block; }
+.notes { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:10px; margin:14px 0 0; }
+.note { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+.note b { display:block; margin-bottom:2px; font-size:13px; }
+.note span { color:var(--muted); font-size:13px; }
+.frame { border:1px solid var(--line); border-radius:14px; overflow:hidden; background:var(--bg); box-shadow:0 12px 40px rgba(0,0,0,.25); }
+.chrome { display:flex; gap:6px; align-items:center; padding:8px 12px; background:var(--rail); border-bottom:1px solid var(--line); color:var(--muted); font-size:12px; }
+.chrome i { width:10px; height:10px; border-radius:50%; background:var(--line); display:block; }
+.chrome .url { margin-left:10px; background:var(--field); border-radius:6px; padding:1px 10px; }
+
+/* ---------- 1. workspace ---------- */
+.ws { display:grid; grid-template-columns:200px 1fr 290px; min-height:620px; }
+.side { background:var(--rail); border-right:1px solid var(--line); padding:14px 10px; display:flex; flex-direction:column; gap:3px; }
+.brand { display:flex; gap:8px; align-items:center; font-weight:700; font-size:15px; padding:2px 8px 12px; }
+.brand::before { content:""; width:18px; height:18px; border-radius:5px; background:linear-gradient(135deg,var(--accent) 0 50%,var(--text) 50%); }
+.nav { display:flex; gap:9px; align-items:center; padding:7px 9px; border-radius:8px; color:var(--muted); font-weight:500; }
+.nav.on { background:var(--card2); color:var(--text); box-shadow:inset 0 0 0 1px var(--line); }
+.nav .dot { width:7px; height:7px; border-radius:50%; background:var(--ok); margin-left:auto; }
+.nav .dot.w { background:var(--warn); }
+.nav svg { width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.h { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); padding:14px 9px 4px; }
+.scene { padding:6px 9px; border-radius:8px; display:flex; gap:8px; align-items:center; color:var(--muted); }
+.scene.on { color:var(--text); background:var(--card2); }
+.scene i { width:9px; height:9px; border-radius:3px; background:var(--c); }
+.health { margin-top:auto; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px; font-size:12.5px; }
+.health .row { display:flex; align-items:center; gap:7px; padding:2px 0; color:var(--muted); }
+.health .row b { color:var(--text); font-weight:500; }
+.led { width:8px; height:8px; border-radius:50%; background:var(--ok); box-shadow:0 0 6px var(--ok); }
+.led.w { background:var(--warn); box-shadow:0 0 6px var(--warn); }
+.main { padding:16px; display:flex; flex-direction:column; gap:12px; min-width:0; }
+.bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.bar h2 { margin:0; font-size:16px; }
+.seg { display:inline-flex; background:var(--field); border:1px solid var(--line); border-radius:9px; padding:2px; }
+.seg span { padding:4px 11px; border-radius:7px; color:var(--muted); font-weight:600; font-size:12.5px; }
+.seg span.on { background:var(--card2); color:var(--text); box-shadow:inset 0 0 0 1px var(--line); }
+.chip { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:99px; background:var(--card2); border:1px solid var(--line); font-size:12px; font-weight:600; color:var(--muted); }
+.chip.warn { color:var(--warn); background:color-mix(in srgb,var(--warn) 14%,transparent); border-color:transparent; }
+.chip.ok { color:var(--ok); }
+.btn { border:1px solid var(--line); background:var(--card2); color:var(--text); border-radius:8px; padding:6px 12px; font:inherit; font-weight:600; }
+.btn.p { background:var(--accent); border-color:transparent; color:#fff; }
+.canvas { position:relative; flex:1; min-height:380px; border-radius:12px; background:var(--desk); background-image:radial-gradient(circle,rgba(0,0,0,.09) 1px,transparent 1.5px); background-size:24px 24px; overflow:hidden; border:1px solid var(--line); }
+.tile { position:absolute; display:grid; place-items:center; background:var(--tile); color:var(--ink); border-radius:16px; font-weight:700; box-shadow:inset 0 0 0 1px rgba(0,0,0,.06),0 2px 6px rgba(0,0,0,.08); }
+.tile svg { width:34px; height:34px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.tile small { position:absolute; bottom:7px; font-size:10.5px; font-weight:600; opacity:.55; }
+.tile.sel { outline:2px solid #1c8cff; outline-offset:3px; }
+.tile.sel::after { content:""; position:absolute; right:-6px; bottom:-6px; width:11px; height:11px; background:#fff; border:2px solid #1c8cff; border-radius:3px; }
+.cursor { position:absolute; width:16px; height:16px; border-radius:50%; border:2px solid #17b3c8; background:rgba(23,179,200,.22); box-shadow:0 0 0 6px rgba(23,179,200,.12); }
+.livepip { position:absolute; right:12px; bottom:12px; width:200px; aspect-ratio:16/9; background:#050505; border-radius:10px; border:1px solid rgba(255,255,255,.15); overflow:hidden; }
+.livepip .cap { position:absolute; left:8px; top:6px; font-size:10.5px; color:#cfcfcf; display:flex; gap:5px; align-items:center; }
+.livepip .cap::before { content:""; width:6px; height:6px; border-radius:50%; background:#f04a3a; }
+.insp { background:var(--rail); border-left:1px solid var(--line); padding:14px; display:flex; flex-direction:column; gap:12px; }
+.insp h3 { margin:0; font-size:13px; }
+.field label { display:block; font-size:12px; color:var(--muted); margin-bottom:3px; }
+.field .in { background:var(--field); border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
+.icons { display:grid; grid-template-columns:repeat(6,1fr); gap:5px; }
+.icons span { aspect-ratio:1; display:grid; place-items:center; border:1px solid var(--line); border-radius:8px; background:var(--field); }
+.icons span.on { border-color:var(--accent); background:var(--accent-soft); color:var(--accent); }
+.icons svg { width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.log { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 12px; font:12px ui-monospace,Consolas,monospace; color:var(--muted); display:flex; gap:18px; overflow:hidden; white-space:nowrap; }
+.log b { color:var(--text); font-weight:500; }
+
+/* ---------- 2. desk surface ---------- */
+.surface { container-type:inline-size; position:relative; aspect-ratio:16/9; background:radial-gradient(ellipse at 50% 40%,#fffdf8 0%,#f3f0e7 75%,#e9e5d9 100%); border-radius:14px; overflow:hidden; color:var(--ink); border:1px solid var(--line); box-shadow:0 12px 40px rgba(0,0,0,.25); }
+.surface .abs { position:absolute; }
+.ticker { left:3%; right:3%; top:3.5%; height:9%; display:flex; gap:14px; align-items:center; overflow:hidden; }
+.ev { flex:none; padding:7px 16px 7px 12px; border-left:5px solid var(--c); background:rgba(0,0,0,.045); border-radius:6px 14px 14px 6px; line-height:1.2; }
+.ev b { display:block; font-size:clamp(11px,1.5cqw,19px); }
+.ev span { font-size:clamp(9px,1.1cqw,14px); opacity:.55; }
+.ev.dim { opacity:.35; }
+.clock { left:3%; top:17%; font-size:clamp(28px,6cqw,78px); font-weight:300; letter-spacing:-.03em; font-variant-numeric:tabular-nums; line-height:1; }
+.clock small { font-size:.28em; font-weight:500; opacity:.45; margin-left:.4em; letter-spacing:0; }
+.np { right:3%; top:17%; width:27%; background:var(--tile); border-radius:20px; padding:12px; display:flex; gap:12px; align-items:center; box-shadow:inset 0 0 0 1px rgba(0,0,0,.05); }
+.np .art { flex:none; width:38%; aspect-ratio:1; border-radius:12px; background:linear-gradient(135deg,#9aa6c9,#d6b8c8 55%,#f3dcc4); }
+.np b { font-size:clamp(11px,1.4cqw,18px); display:block; line-height:1.2; }
+.np span { font-size:clamp(9px,1cqw,13px); opacity:.55; }
+.np .bar2 { height:4px; background:rgba(0,0,0,.1); border-radius:4px; margin-top:8px; }
+.np .bar2 i { display:block; height:100%; width:42%; background:var(--ink); border-radius:4px; opacity:.6; }
+.vol { left:3%; bottom:5%; display:flex; align-items:flex-end; gap:5px; height:17%; }
+.vol i { width:clamp(5px,.9cqw,12px); background:var(--ink); opacity:.45; border-radius:4px; height:var(--h); }
+.dock { left:50%; transform:translateX(-50%); bottom:5%; display:flex; gap:clamp(8px,1.4cqw,20px); }
+.key { position:relative; width:8.4cqw; aspect-ratio:1; border-radius:22%; background:var(--tile); display:grid; place-items:center; box-shadow:inset 0 0 0 1px rgba(0,0,0,.05),0 6px 14px -6px rgba(0,0,0,.25); }
+.key svg { width:42%; stroke:var(--ink); fill:none; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.key em { position:absolute; bottom:-1.7em; font-style:normal; font-size:clamp(9px,1cqw,13px); opacity:.55; font-weight:600; }
+.key.press { background:#d3cfc3; }
+.key svg.dwell { position:absolute; inset:-9%; width:auto; height:auto; }
+.slider { left:50%; transform:translateX(-50%); bottom:27%; width:46%; display:flex; align-items:center; gap:2.2cqw; }
+.slider svg { flex:none; width:2.6cqw; stroke:var(--ink); fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; opacity:.6; }
+.slider .track { position:relative; flex:1; height:2.4cqw; border-radius:99px; background:var(--tile); box-shadow:inset 0 0 0 1px rgba(0,0,0,.06); }
+.slider .fill { position:absolute; inset:0 auto 0 0; width:64%; border-radius:99px; background:rgba(35,33,29,.28); }
+.slider .knob { position:absolute; left:64%; top:50%; width:4.6cqw; aspect-ratio:1; transform:translate(-50%,-50%); border-radius:50%; background:#fff; box-shadow:0 2px 8px rgba(0,0,0,.28),inset 0 0 0 1px rgba(0,0,0,.08); }
+.slider .val { position:absolute; left:64%; top:-3.4cqw; transform:translateX(-50%); font-size:1.5cqw; font-weight:700; background:var(--ink); color:#fff; padding:.2em .7em; border-radius:99px; }
+.wslider { position:absolute; left:7%; top:76%; width:52%; display:flex; align-items:center; gap:10px; color:var(--ink); }
+.wslider .track { position:relative; flex:1; height:14px; border-radius:99px; background:var(--tile); }
+.wslider .fill { position:absolute; inset:0 auto 0 0; width:64%; border-radius:99px; background:rgba(35,33,29,.28); }
+.wslider .knob { position:absolute; left:64%; top:50%; width:26px; height:26px; transform:translate(-50%,-50%); border-radius:50%; background:#fff; box-shadow:0 2px 6px rgba(0,0,0,.28); }
+.wslider small { font-weight:600; font-size:11px; opacity:.55; }
+.son { right:3.5%; bottom:5%; display:flex; align-items:center; gap:14px; }
+.ring { width:clamp(54px,8cqw,104px); aspect-ratio:1; border-radius:50%; border:5px solid var(--son); box-shadow:0 0 22px var(--son),inset 0 0 18px color-mix(in srgb,var(--son) 55%,transparent); animation:breathe 3.4s ease-in-out infinite; }
+@keyframes breathe { 50% { transform:scale(1.07); box-shadow:0 0 34px var(--son),inset 0 0 26px color-mix(in srgb,var(--son) 55%,transparent); } }
+.son p { margin:0; max-width:15ch; font-size:clamp(10px,1.3cqw,17px); line-height:1.25; font-weight:500; }
+.son p span { opacity:.4; }
+.hand { position:absolute; left:33.1%; top:79%; width:16%; filter:blur(2.5px); opacity:.5; }
+.tip { position:absolute; width:18px; height:18px; margin:-9px 0 0 -9px; border-radius:50%; border:2px solid #17b3c8; background:rgba(23,179,200,.25); }
+.cap2 { position:absolute; left:10px; top:10px; }
+.legend { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:10px; margin-top:14px; }
+
+/* ---------- 3. setup ---------- */
+.setup { display:grid; grid-template-columns:260px 1fr; min-height:600px; }
+.steps { background:var(--rail); border-right:1px solid var(--line); padding:18px 16px; }
+.st { position:relative; display:flex; gap:12px; padding:0 0 22px; }
+.st:not(:last-child)::before { content:""; position:absolute; left:11px; top:26px; bottom:2px; width:2px; background:var(--line); }
+.st .n { flex:none; width:24px; height:24px; border-radius:50%; display:grid; place-items:center; background:var(--card2); border:1px solid var(--line); font-size:12px; font-weight:700; color:var(--muted); }
+.st.done .n { background:var(--ok); color:#0d1a11; border-color:transparent; }
+.st.cur .n { background:var(--accent); color:#fff; border-color:transparent; box-shadow:0 0 0 4px var(--accent-soft); }
+.st b { display:block; font-size:13.5px; }
+.st span { font-size:12px; color:var(--muted); }
+.stage { padding:22px; display:flex; flex-direction:column; gap:14px; }
+.stage h2 { margin:0; font-size:20px; letter-spacing:-.01em; }
+.stage p { margin:0; color:var(--muted); max-width:60ch; }
+.two { display:grid; grid-template-columns:1.5fr 1fr; gap:14px; flex:1; }
+.cam { position:relative; border-radius:12px; background:radial-gradient(ellipse at 50% 45%,#2a2926,#0a0a09); min-height:300px; overflow:hidden; border:1px solid var(--line); }
+.cam .quad { position:absolute; inset:14% 12% 16% 10%; border:2px dashed rgba(255,255,255,.55); transform:perspective(500px) rotateX(6deg) skewX(-3deg); border-radius:4px; }
+.mk { position:absolute; width:22px; height:22px; border-radius:50%; background:var(--accent); border:3px solid #fff; display:grid; place-items:center; font-size:10px; font-weight:800; color:#fff; transform:translate(-50%,-50%); }
+.checks { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:6px 14px; }
+.chk { display:flex; gap:10px; align-items:center; padding:9px 0; border-bottom:1px solid var(--line); }
+.chk:last-child { border:0; }
+.chk .ic { flex:none; width:20px; height:20px; border-radius:50%; display:grid; place-items:center; font-size:11px; font-weight:800; background:var(--ok); color:#0d1a11; }
+.chk .ic.w { background:var(--warn); color:#241505; } .chk .ic.p { background:var(--field); color:var(--muted); border:1px solid var(--line); }
+.chk b { display:block; font-size:13px; }
+.chk span { font-size:12px; color:var(--muted); }
+.meter { height:8px; border-radius:6px; background:linear-gradient(90deg,#5b6bd8,#5cc97e 45%,#f0a650 75%,#e8573c); position:relative; margin:6px 0 2px; }
+.meter i { position:absolute; top:-4px; width:4px; height:16px; background:#fff; border-radius:3px; box-shadow:0 0 0 1px rgba(0,0,0,.4); }
+
+/* ---------- 4. zones ---------- */
+.zones { display:grid; grid-template-columns:1fr 280px; min-height:600px; }
+.zcanvas { position:relative; background:var(--desk); background-image:radial-gradient(circle,rgba(0,0,0,.08) 1px,transparent 1.5px); background-size:24px 24px; overflow:hidden; color:var(--ink); }
+.zone { position:absolute; border:2px dashed var(--c); background:color-mix(in srgb,var(--c) 14%,transparent); border-radius:18px; }
+.zone .lab { position:absolute; left:8px; top:-13px; background:var(--c); color:#fff; font-size:11.5px; font-weight:700; padding:2px 9px; border-radius:99px; display:flex; gap:5px; align-items:center; }
+.zone .act { position:absolute; left:0; right:0; bottom:10px; text-align:center; font-weight:600; font-size:12.5px; opacity:.75; }
+.stroke { position:absolute; inset:0; }
+.toolrail { position:absolute; left:50%; transform:translateX(-50%); top:12px; display:flex; gap:4px; background:var(--card); padding:4px; border-radius:12px; border:1px solid var(--line); box-shadow:0 6px 20px rgba(0,0,0,.25); color:var(--text); }
+.toolrail span { display:flex; gap:6px; align-items:center; padding:6px 11px; border-radius:8px; font-weight:600; font-size:12.5px; color:var(--muted); }
+.toolrail span.on { background:var(--accent-soft); color:var(--accent); }
+.toolrail svg { width:15px; height:15px; stroke:currentColor; fill:none; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
+.sidebar2 { background:var(--rail); border-left:1px solid var(--line); padding:14px; display:flex; flex-direction:column; gap:12px; }
+.pick { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.pick span { border:1px solid var(--line); background:var(--field); border-radius:9px; padding:8px 10px; font-weight:600; font-size:12.5px; display:flex; gap:7px; align-items:center; }
+.pick span.on { border-color:var(--accent); background:var(--accent-soft); }
+.pick svg { width:15px; height:15px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.scenebar { position:absolute; left:50%; transform:translateX(-50%); bottom:14px; display:flex; gap:6px; padding:6px; border-radius:99px; background:rgba(28,27,25,.88); color:#ecebe8; backdrop-filter:blur(6px); }
+.scenebar span { padding:6px 14px; border-radius:99px; font-weight:600; font-size:12.5px; opacity:.7; }
+.scenebar span.on { background:#ecebe8; color:#1c1b19; opacity:1; }
+@media (max-width:980px) { .ws,.setup,.zones { grid-template-columns:1fr; } .side,.insp,.steps,.sidebar2 { border:0; } .two { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 4.5l11 7.5-11 7.5z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 5l9 7-9 7zM18 5v14"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M18 5l-9 7 9 7zM6 5v14"/></symbol>
+    <symbol id="i-volup" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 010 6M19.5 6.5a8 8 0 010 11"/></symbol>
+    <symbol id="i-voldn" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9.5a4 4 0 010 5"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6"/></symbol>
+    <symbol id="i-web" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></symbol>
+    <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 00-3 11c.7.6 1 1.3 1 2h4c0-.7.3-1.4 1-2a6 6 0 00-3-11z"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l4-1 11-11-3-3L5 16zM14 6l3 3"/></symbol>
+    <symbol id="i-cursor" viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-2 6z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-cam" viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></symbol>
+    <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 013 0V11M11 10V4a1.5 1.5 0 013 0v7M14 10.5V5.5a1.5 1.5 0 013 0V14c0 4-2 7-6 7-3 0-4-1.5-6-4l-2-3a1.5 1.5 0 012.3-1.9L8 13"/></symbol>
+    <symbol id="i-app" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 9h16"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></symbol>
+    <symbol id="handshape" viewBox="0 0 200 260">
+      <g fill="#111">
+        <ellipse cx="100" cy="190" rx="62" ry="64"/>
+        <rect x="30" y="60" width="26" height="110" rx="13" transform="rotate(-14 43 170)"/>
+        <rect x="62" y="22" width="26" height="140" rx="13" transform="rotate(-4 75 160)"/>
+        <rect x="94" y="6" width="26" height="150" rx="13"/>
+        <rect x="126" y="26" width="25" height="130" rx="12.5" transform="rotate(6 138 160)"/>
+        <rect x="150" y="116" width="26" height="86" rx="13" transform="rotate(52 163 160)"/>
+      </g>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="wrap">
+  <header class="page">
+    <div>
+      <h1>ShadowDesk &mdash; UI mockups</h1>
+      <p>Four directions for where the interface could go, built from your current palette (warm greys, coral accent, light-blue Son ring). Static concepts: nothing here is wired to the app.</p>
+    </div>
+    <span class="spacer"></span>
+    <button class="iconbtn" id="theme" type="button">Toggle light / dark</button>
+  </header>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" role="tab" aria-selected="true" data-p="p1">1 · One workspace</button>
+    <button class="tab" role="tab" aria-selected="false" data-p="p2">2 · The desk surface</button>
+    <button class="tab" role="tab" aria-selected="false" data-p="p3">3 · Guided setup</button>
+    <button class="tab" role="tab" aria-selected="false" data-p="p4">4 · Drawn zones &amp; scenes</button>
+  </div>
+
+  <!-- ===== 1 ===== -->
+  <section class="panel on" id="p1">
+    <div class="frame">
+      <div class="chrome"><i></i><i></i><i></i><span class="url">127.0.0.1:8000/desk</span></div>
+      <div class="ws">
+        <aside class="side">
+          <div class="brand">ShadowDesk</div>
+          <div class="nav on"><svg><use href="#i-grid"/></svg>Desk<span class="dot"></span></div>
+          <div class="nav"><svg><use href="#i-hand"/></svg>Shadow pointer<span class="dot"></span></div>
+          <div class="nav"><svg><use href="#i-mic"/></svg>Son<span class="dot"></span></div>
+          <div class="nav"><svg><use href="#i-target"/></svg>Calibrate<span class="dot w"></span></div>
+          <div class="nav"><svg><use href="#i-cam"/></svg>Setup</div>
+          <div class="h">Scenes</div>
+          <div class="scene on"><i style="--c:#e8573c"></i>Work</div>
+          <div class="scene"><i style="--c:#7fd4ff"></i>Music</div>
+          <div class="scene"><i style="--c:#5cc97e"></i>Focus</div>
+          <div class="scene" style="color:var(--link)">+ New scene</div>
+          <div class="health">
+            <div class="row"><span class="led"></span><b>Projector</b> 1920×1080</div>
+            <div class="row"><span class="led"></span><b>Camera</b> locked</div>
+            <div class="row"><span class="led w"></span><b>Tracking</b> ref 4m old</div>
+          </div>
+        </aside>
+
+        <div class="main">
+          <div class="bar">
+            <h2>Work</h2><span class="chip">7 elements</span><span class="chip warn">dry run</span>
+            <span class="spacer"></span>
+            <div class="seg"><span class="on">Edit</span><span>Live</span><span>Test</span></div>
+            <button class="btn p" type="button">+ Add</button>
+          </div>
+          <div class="canvas">
+            <div class="tile sel" style="left:7%;top:12%;width:92px;height:92px"><svg><use href="#i-play"/></svg><small>Play / pause</small></div>
+            <div class="tile" style="left:21%;top:12%;width:92px;height:92px"><svg><use href="#i-next"/></svg><small>Next</small></div>
+            <div class="tile" style="left:35%;top:12%;width:92px;height:92px"><svg><use href="#i-volup"/></svg><small>Volume +</small></div>
+            <div class="tile" style="left:7%;top:44%;width:200px;height:92px;justify-items:start;padding-left:20px;grid-auto-flow:column;gap:12px;place-content:center start"><svg><use href="#i-web"/></svg>GitHub</div>
+            <div class="tile" style="left:44%;top:44%;width:140px;height:92px"><svg><use href="#i-layers"/></svg><small>Switch → Music</small></div>
+            <div class="tile" style="left:60%;top:10%;width:30%;height:26%;font-size:34px;font-weight:300;letter-spacing:-.03em">3:42:08</div>
+            <div class="wslider"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-voldn"/></svg><div class="track"><div class="fill"></div><div class="knob"></div></div><small>Volume 64</small></div>
+            <svg class="stroke" viewBox="0 0 100 100" preserveAspectRatio="none" style="pointer-events:none"><use href="#handshape" x="58" y="40" width="22" height="42" style="opacity:.5;filter:blur(1px)" transform="rotate(-10 70 60)"/></svg>
+            <div class="cursor" style="left:67%;top:44%"></div>
+            <div class="livepip"><span class="cap">live camera · shadow mask</span>
+              <svg viewBox="0 0 160 90" width="100%" height="100%"><rect width="160" height="90" fill="#0a0a09"/><path d="M70 90 L72 50 L78 30 L84 32 L86 50 L96 46 L104 52 L100 90z" fill="#e8573c" opacity=".75"/><circle cx="81" cy="29" r="3.5" fill="none" stroke="#17b3c8" stroke-width="1.5"/></svg>
+            </div>
+          </div>
+          <div class="log"><span>14:12:09 <b>pointer</b> index tip 0.62, 0.44</span><span>14:12:08 <b>press</b> Volume +</span><span>14:11:52 <b>son</b> “what's on today?”</span><span>14:11:40 <b>scene</b> Work</span></div>
+        </div>
+
+        <aside class="insp">
+          <h3>Selected · Play / pause</h3>
+          <div class="field"><label>Name</label><div class="in">Play / pause</div></div>
+          <div class="field"><label>Icon</label>
+            <div class="icons">
+              <span class="on"><svg><use href="#i-play"/></svg></span><span><svg><use href="#i-next"/></svg></span><span><svg><use href="#i-prev"/></svg></span>
+              <span><svg><use href="#i-volup"/></svg></span><span><svg><use href="#i-voldn"/></svg></span><span><svg><use href="#i-mute"/></svg></span>
+              <span><svg><use href="#i-key"/></svg></span><span><svg><use href="#i-web"/></svg></span><span><svg><use href="#i-app"/></svg></span>
+              <span><svg><use href="#i-layers"/></svg></span><span><svg><use href="#i-bulb"/></svg></span><span><svg><use href="#i-spark"/></svg></span>
+            </div>
+          </div>
+          <div class="field"><label>When pressed</label><div class="in">Media key · Play / pause</div></div>
+          <div class="field"><label>Hold time to press</label><div class="in">0.45 s &nbsp;<span style="color:var(--muted)">(dwell ring)</span></div></div>
+          <div style="display:flex;gap:6px;margin-top:auto"><button class="btn" type="button" style="flex:1">Test now</button><button class="btn" type="button" style="color:#f07a6e">Delete</button></div>
+        </aside>
+      </div>
+    </div>
+    <div class="notes">
+      <div class="note"><b>Sidebar replaces the 4 numbered pills</b><span>Setup is a one-time chore, so it drops to the bottom. Day-to-day pages (Desk, Pointer, Son) lead, with a live health dot on each.</span></div>
+      <div class="note"><b>Edit, Live and Test in one canvas</b><span>The shadow-pointer view is merged into the desk editor: you see your fingertip land on the tile you are editing, no page hopping.</span></div>
+      <div class="note"><b>Persistent health card</b><span>Projector, camera and tracking state sit in the sidebar instead of the topbar, with a warning when the reference photo is stale.</span></div>
+      <div class="note"><b>Event log strip</b><span>Presses, scene switches and Son commands scroll by, so “why did it press that?” has an answer.</span></div>
+    </div>
+  </section>
+
+  <!-- ===== 2 ===== -->
+  <section class="panel" id="p2">
+    <div class="surface">
+      <div class="abs ticker">
+        <div class="ev dim" style="--c:#7fd4ff"><b>Standup</b><span>Zoom</span></div>
+        <div class="ev" style="--c:#e8573c"><b>CS 188 lecture</b><span>Soda Hall 306</span></div>
+        <div class="ev" style="--c:#5cc97e"><b>Gym</b><span>RSF</span></div>
+        <div class="ev dim" style="--c:#d9a441"><b>Dinner w/ Sam</b><span>Gather</span></div>
+      </div>
+      <div class="abs clock">3:42<small>:08 PM</small></div>
+      <div class="abs np"><div class="art"></div><div><b>Everything In Its Right Place</b><span>Radiohead</span><div class="bar2"><i></i></div></div></div>
+      <div class="abs vol"><i style="--h:40%"></i><i style="--h:75%"></i><i style="--h:55%"></i><i style="--h:100%"></i><i style="--h:65%"></i><i style="--h:30%"></i><i style="--h:80%"></i><i style="--h:45%"></i></div>
+      <div class="abs slider"><svg viewBox="0 0 24 24"><use href="#i-voldn"/></svg><div class="track"><div class="fill"></div><span class="val">64</span><div class="knob"></div></div><svg viewBox="0 0 24 24"><use href="#i-volup"/></svg></div>
+      <div class="abs dock">
+        <div class="key"><svg viewBox="0 0 24 24"><use href="#i-prev"/></svg><em>Back</em></div>
+        <div class="key press"><svg viewBox="0 0 24 24"><use href="#i-play"/></svg><em>Pause</em>
+          <svg class="dwell" viewBox="0 0 100 100" style="stroke:none"><circle cx="50" cy="50" r="48" fill="none" stroke="#17b3c8" stroke-width="2.4" stroke-opacity=".25"/><circle cx="50" cy="50" r="48" fill="none" stroke="#17b3c8" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="301" stroke-dashoffset="90" transform="rotate(-90 50 50)"/></svg>
+        </div>
+        <div class="key"><svg viewBox="0 0 24 24"><use href="#i-next"/></svg><em>Next</em></div>
+        <div class="key"><svg viewBox="0 0 24 24"><use href="#i-voldn"/></svg><em>Quieter</em></div>
+        <div class="key"><svg viewBox="0 0 24 24"><use href="#i-volup"/></svg><em>Louder</em></div>
+      </div>
+      <div class="abs son"><div class="ring"></div><p>Rain at 5. <span>Gym is next.</span></p></div>
+      <svg class="hand" viewBox="0 0 200 260"><use href="#handshape"/></svg>
+      <div class="tip" style="left:39.1%;top:81%"></div>
+    </div>
+    <div class="legend">
+      <div class="note"><b>Stays lit on purpose</b><span>The desk must remain bright or no shadow forms, so tiles are soft stone on warm white. Never black fills (they read as shadow).</span></div>
+      <div class="note"><b>Dwell ring on the pressed tile</b><span>A cyan arc fills while your fingertip rests, then the tile dips. The current press has no progress feedback; this one makes the 0.45 s hold legible.</span></div>
+      <div class="note"><b>Volume slider</b><span>Slide a fingertip along the track: the knob follows, a bubble shows the level, and the bars at left keep dancing. The Quieter and Louder keys stay as fine steps.</span></div>
+      <div class="note"><b>Calendar ticker with focus</b><span>Event cards get colour spines and a dimmed past/future, with the current one at full strength.</span></div>
+      <div class="note"><b>Son ring + one line</b><span>Breathing light-blue ring and a short reply, bottom-right where a right hand rests. The ghost hand and cyan tip show the detector view.</span></div>
+    </div>
+  </section>
+
+  <!-- ===== 3 ===== -->
+  <section class="panel" id="p3">
+    <div class="frame">
+      <div class="chrome"><i></i><i></i><i></i><span class="url">127.0.0.1:8000/setup</span></div>
+      <div class="setup">
+        <aside class="steps">
+          <div class="brand" style="padding-left:0">ShadowDesk</div>
+          <div class="st done"><div class="n">✓</div><div><b>Projector</b><span>1920×1080 · fullscreen</span></div></div>
+          <div class="st done"><div class="n">✓</div><div><b>Camera</b><span>Brio 4K · exposure locked</span></div></div>
+          <div class="st cur"><div class="n">3</div><div><b>Calibrate</b><span>Find the five markers</span></div></div>
+          <div class="st"><div class="n">4</div><div><b>Empty-desk reference</b><span>Hands off for 3 s</span></div></div>
+          <div class="st"><div class="n">5</div><div><b>Try it</b><span>Point and press</span></div></div>
+        </aside>
+        <div class="stage">
+          <div><span class="chip">Step 3 of 5</span></div>
+          <h2>Line the camera up with the desk</h2>
+          <p>Five markers are on the desk now. Auto-find usually gets all five; drag any handle that is off.</p>
+          <div class="two">
+            <div class="cam">
+              <div class="quad"></div>
+              <div class="mk" style="left:12%;top:20%">1</div><div class="mk" style="left:88%;top:18%">2</div>
+              <div class="mk" style="left:90%;top:80%">3</div><div class="mk" style="left:10%;top:84%">4</div>
+              <div class="mk" style="left:50%;top:50%;background:#5cc97e">5</div>
+              <span class="chip" style="position:absolute;left:10px;top:10px;background:rgba(0,0,0,.55);color:#fff;border:0">camera view</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:12px">
+              <div class="checks">
+                <div class="chk"><div class="ic">✓</div><div><b>All 5 markers found</b><span>Max error 3 px</span></div></div>
+                <div class="chk"><div class="ic">✓</div><div><b>Exposure locked</b><span>Stable for 30 s</span></div></div>
+                <div class="chk"><div class="ic w">!</div><div><b>Room a bit bright</b><span>Shadow contrast 38%; aim for 55%+</span></div></div>
+                <div class="chk"><div class="ic p"></div><div><b>Click test</b><span>Tap a spot to check it lands</span></div></div>
+              </div>
+              <div class="checks" style="padding:12px 14px">
+                <b style="font-size:13px">Shadow contrast</b>
+                <div class="meter"><i style="left:38%"></i></div>
+                <span style="font-size:12px;color:var(--muted)">Dim the lights or lower the room's lamp.</span>
+              </div>
+              <div style="display:flex;gap:8px;margin-top:auto"><button class="btn" type="button">Auto-find again</button><span class="spacer"></span><button class="btn p" type="button">Save &amp; continue →</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <div class="note"><b>One task at a time</b><span>The current setup is a row of equal pills; this is a vertical guide that tells you what is done, what is next and why.</span></div>
+      <div class="note"><b>Plain-language checks</b><span>Each requirement becomes a pass / warn line with a number, so “not ready” points to the fix instead of just failing.</span></div>
+      <div class="note"><b>Shadow-contrast meter</b><span>Turns the dim-the-room advice into something you can see while adjusting the lamp.</span></div>
+    </div>
+  </section>
+
+  <!-- ===== 4 ===== -->
+  <section class="panel" id="p4">
+    <div class="frame">
+      <div class="chrome"><i></i><i></i><i></i><span class="url">127.0.0.1:8000/zones</span></div>
+      <div class="zones">
+        <div class="zcanvas" style="min-height:600px">
+          <div class="toolrail">
+            <span><svg><use href="#i-cursor"/></svg>Select</span><span class="on"><svg><use href="#i-pen"/></svg>Draw zone</span><span><svg><use href="#i-grid"/></svg>Snap grid</span>
+          </div>
+          <div class="zone" style="--c:#e8573c;left:6%;top:20%;width:30%;height:34%"><span class="lab"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#fff" stroke-width="2"><use href="#i-key"/></svg>Mute mic</span><span class="act">ctrl + shift + m</span></div>
+          <div class="zone" style="--c:#2f86d6;left:40%;top:20%;width:24%;height:34%;border-radius:50% 46% 54% 50%"><span class="lab">Notes</span><span class="act">Open Notion</span></div>
+          <div class="zone" style="--c:#2e9e5b;left:6%;top:60%;width:58%;height:20%"><span class="lab">Volume slider</span><span class="act">drag along the strip →</span></div>
+          <svg class="stroke" viewBox="0 0 100 100" preserveAspectRatio="none">
+            <path d="M70 26 C78 20 90 22 92 34 C94 48 84 56 74 52 C66 48 64 34 70 26z" fill="rgba(217,164,65,.14)" stroke="#d9a441" stroke-width=".5" stroke-dasharray="1.6 1.2" vector-effect="non-scaling-stroke" style="stroke-width:2"/>
+          </svg>
+          <div class="cursor" style="left:81%;top:37%;border-color:#d9a441;background:rgba(217,164,65,.25);box-shadow:0 0 0 6px rgba(217,164,65,.15)"></div>
+          <div class="scenebar"><span class="on">Work</span><span>Music</span><span>Focus</span><span>+</span></div>
+        </div>
+        <aside class="sidebar2">
+          <h3 style="margin:0;font-size:13px">New zone · drawing…</h3>
+          <div class="field"><label>Name</label><div class="in" style="background:var(--field);border:1px solid var(--line);border-radius:8px;padding:6px 10px">Lamp</div></div>
+          <div class="field"><label>Behaviour</label>
+            <div class="pick">
+              <span class="on"><svg><use href="#i-hand"/></svg>Press</span><span><svg><use href="#i-target"/></svg>Hold</span>
+              <span><svg><use href="#i-cursor"/></svg>Slider</span><span><svg><use href="#i-layers"/></svg>Toggle</span>
+            </div>
+          </div>
+          <div class="field"><label>Action</label>
+            <div class="pick">
+              <span><svg><use href="#i-key"/></svg>Shortcut</span><span><svg><use href="#i-web"/></svg>Website</span>
+              <span class="on"><svg><use href="#i-bulb"/></svg>Smart home</span><span><svg><use href="#i-app"/></svg>App</span>
+            </div>
+          </div>
+          <div class="field"><label>Zone colour on desk</label>
+            <div style="display:flex;gap:6px"><i style="width:22px;height:22px;border-radius:50%;background:#e8573c"></i><i style="width:22px;height:22px;border-radius:50%;background:#2f86d6"></i><i style="width:22px;height:22px;border-radius:50%;background:#2e9e5b"></i><i style="width:22px;height:22px;border-radius:50%;background:#d9a441;box-shadow:0 0 0 3px var(--card),0 0 0 5px #d9a441"></i></div>
+          </div>
+          <div style="display:flex;gap:6px;margin-top:auto"><button class="btn" type="button" style="flex:1">Cancel</button><button class="btn p" type="button" style="flex:1">Save zone</button></div>
+        </aside>
+      </div>
+    </div>
+    <div class="notes">
+      <div class="note"><b>Draw, don't place</b><span>From IDEAS.md: trace any shape on the desk with your finger or the mouse, then bind an action. Zones can be freeform, not just rectangles.</span></div>
+      <div class="note"><b>Behaviour × action</b><span>Two small pickers (press, hold, slider, toggle; shortcut, website, smart home, app) replace the long action dropdown.</span></div>
+      <div class="note"><b>Scene bar on the desk</b><span>A floating pill switches scenes without leaving the canvas; the same pill can be projected.</span></div>
+    </div>
+  </section>
+</div>
+
+<script>
+const root = document.documentElement;
+document.getElementById('theme').onclick = () => {
+  const dark = root.dataset.theme !== 'light';
+  root.dataset.theme = dark ? 'light' : 'dark';
+};
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', x === t));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('on', p.id === t.dataset.p));
+});
+</script>
+</body>
+</html>

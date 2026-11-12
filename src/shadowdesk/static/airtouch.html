@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShadowDesk Airtouch</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/ui.css">
+<style>
+  .media { position: relative; }
+  #view { width: 100%; height: 100%; object-fit: contain; }
+  /* the swipe just seen, big over the picture for a moment */
+  #swipe { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none;
+           font-size: clamp(28px, 6vw, 64px); font-weight: 700; color: #fff; text-shadow: 0 2px 14px rgba(0, 0, 0, .6);
+           opacity: 0; transition: opacity .6s; }
+  #swipe.show { opacity: 1; transition: none; }
+  #toggle-wrap { display: flex; justify-content: center; margin: 14px 0; }
+  #message { margin: 12px 0; }
+  ul.hints { margin: 12px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+  ul.hints li + li { margin-top: 4px; }
+  .legend { font-size: 12.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 18px; height: 4px; border-radius: 2px; background: #8fd3ff; display: inline-block; }
+</style>
+</head>
+<body>
+<header class="topbar" data-page="airtouch">
+  <span id="state" class="pill">…</span>
+</header>
+<script src="/static/icons.js"></script>
+<script src="/static/ui.js"></script>
+
+<main class="layout">
+  <section class="card">
+    <div class="card-head">
+      <h2>What the webcam sees</h2>
+      <span class="legend"><i></i>the moving hand's path</span>
+    </div>
+    <div class="media">
+      <img id="view" alt="the webcam airtouch is watching" hidden>
+      <div id="swipe" aria-live="polite"></div>
+      <div class="empty" id="view-empty">Press Start to watch the webcam for swipes.</div>
+    </div>
+    <div class="tiles" style="margin-top:10px">
+      <div class="tile"><div class="label">Webcam</div><div class="value" id="st-cam">—</div></div>
+      <div class="tile"><div class="label">Last swipe</div><div class="value" id="st-last">—</div></div>
+      <div class="tile"><div class="label">Does</div><div class="value" id="st-does">—</div></div>
+    </div>
+  </section>
+
+  <aside>
+    <section class="card">
+      <h2>Airtouch</h2>
+      <div id="message" class="callout">…</div>
+      <div id="toggle-wrap"><button id="toggle" class="primary big icon" data-icon="play">Start</button></div>
+      <label class="field">Webcam <select id="cam"></select></label>
+      <div class="row"><button id="scan" data-text="Refresh list" data-icon="search">Refresh the webcam list (after plugging one in)</button></div>
+      <ul class="hints">
+        <li>The picture is mirrored, so your right is right.</li>
+        <li>Swipe a hand across most of the picture, quickly and fairly straight.</li>
+        <li>Choose what each swipe does on the <a href="/elements">Elements</a> page.</li>
+      </ul>
+    </section>
+  </aside>
+</main>
+
+<script>
+  // Cameras by name, from Windows, without opening any (opening one in use can upset it).
+  // Where names aren't available, cameras 0 to 4 by number.
+  let air = null, cams = [0, 1, 2, 3, 4].map((i) => ({ index: i, label: `Camera ${i}` })), deskCamera = null;
+
+  async function loadCameras() {
+    try {
+      const [named, desk] = await Promise.all([api("/api/cameras/names"), api("/api/camera")]);
+      deskCamera = desk.open ? desk.index : null;
+      if (named.length) cams = named.map((c) => ({ index: c.index, label: `${c.index}: ${c.name}` }));
+      // the desk camera can't be shared: say so rather than let it be picked by mistake
+      cams = cams.map((c) => (c.index === deskCamera ? { ...c, label: c.label + " (the desk camera)" } : c));
+    } catch (e) { toast(e.message, true); }
+  }
+  let streaming = false, lastSeen = null;
+
+  function describe(action) {
+    if (!action) return "nothing";
+    return Object.entries(action).filter(([k]) => k !== "type").map(([, v]) => v).join(" ") || action.type;
+  }
+
+  function render() {
+    const on = air.running;
+    if (on !== streaming) {  // the stream waits for pictures, so only open it while airtouch runs
+      streaming = on;
+      const img = $("view");
+      if (on) img.src = "/api/airtouch/stream?t=" + Date.now();
+      else img.removeAttribute("src");
+      img.hidden = !on;
+      $("view-empty").hidden = on;
+    }
+    const toggle = $("toggle");
+    setIcon(toggle, air.enabled ? "stop" : "play", air.enabled ? "Stop" : "Start");
+    toggle.className = (air.enabled ? "big" : "primary big") + " icon";
+
+    let state, cls, msg;
+    if (air.error) { state = "stopped"; cls = "bad"; msg = `<b>Stopped.</b> ${esc(air.error)}`; }
+    else if (on) { state = "watching"; cls = "ok"; msg = "<b>Watching.</b> Swipe a hand across the webcam."; }
+    else if (air.enabled) { state = "starting"; cls = ""; msg = "<b>Opening the webcam…</b>"; }
+    else { state = "off"; cls = ""; msg = "<b>Off.</b> Press Start."; }
+    $("state").textContent = state;
+    $("state").className = "pill " + (cls === "ok" ? "ok" : cls === "bad" ? "bad" : "");
+    $("message").className = "callout " + cls;
+    $("message").innerHTML = msg;
+
+    $("st-cam").textContent = (cams.find((c) => c.index === air.camera) || { label: `Camera ${air.camera}` }).label;
+    const last = air.last;
+    $("st-last").textContent = last ? `${air.gestures[last.gesture]}, ${new Date(last.time * 1000).toLocaleTimeString()}` : "—";
+    $("st-does").textContent = last ? describe(air.bindings[last.gesture]) : "—";
+    if (last && lastSeen !== null && last.time !== lastSeen) {  // a new swipe: show it big for a moment
+      const s = $("swipe");
+      s.textContent = air.gestures[last.gesture];
+      s.classList.add("show");
+      requestAnimationFrame(() => requestAnimationFrame(() => s.classList.remove("show")));
+    }
+    lastSeen = last ? last.time : 0;
+
+    const cam = $("cam");
+    if (document.activeElement !== cam) {
+      const list = cams.some((c) => c.index === air.camera) ? cams : [...cams, { index: air.camera, label: `Camera ${air.camera}` }];
+      cam.innerHTML = "";
+      for (const c of list) cam.add(new Option(c.label, c.index));
+      cam.value = air.camera;
+    }
+  }
+
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  async function save(patch) {
+    try {
+      air = await api("/api/airtouch", { method: "PUT", body: { enabled: air.enabled, camera: air.camera, bindings: air.bindings, ...patch } });
+    } catch (e) {
+      toast(e.message, true);
+      air = await api("/api/airtouch");
+    }
+    render();
+  }
+
+  $("toggle").onclick = () => save({ enabled: !air.enabled });
+  $("cam").onchange = () => save({ camera: Number($("cam").value) });
+  $("scan").onclick = async () => {  // after plugging a webcam in
+    $("scan").disabled = true;
+    await loadCameras();
+    $("scan").disabled = false;
+    if (air) render();
+  };
+
+  loadCameras();
+  (async function poll() {
+    try { air = await api("/api/airtouch"); render(); } catch { /* server restarting */ }
+    setTimeout(poll, 500);
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,1740 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShadowDesk Elements</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/ui.css">
+<style>
+  /* The desk preview stays light in dark mode: it shows what's projected. */
+  #desk {
+    position: relative; width: 100%; aspect-ratio: 16 / 9; background: #fbfbfa;
+    border: 1px solid var(--line); border-radius: 8px; overflow: hidden; touch-action: none; user-select: none;
+  }
+  #desk.drop-target { outline: 2px dashed var(--accent); outline-offset: 3px; }
+  #photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; opacity: .55; pointer-events: none; }
+  #grid-overlay { position: absolute; inset: 0; pointer-events: none; }
+  .hint {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #8a8580; font-size: 13px; text-align: center; padding: 20px; pointer-events: none;
+  }
+  /* Same liquid-glass look as on the desk (see projector.html). */
+  .el {
+    position: absolute; cursor: move; color: #7f8b9b;
+    background: linear-gradient(150deg, #ffffff 0%, #f3f6f9 55%, #e9eef4 100%);
+    border: 1px solid #ffffff;
+    box-shadow: inset 0 1px 1px #fff, inset 0 -8px 14px rgba(205, 214, 226, .5), 0 4px 12px rgba(150, 165, 185, .3);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2%;
+    font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  }
+  .el > svg { stroke-width: 1.5; }
+  .el .wv { font-weight: 200; white-space: nowrap; overflow: hidden; max-width: 94%; pointer-events: none; }
+  .el .wv .ev { display: inline-flex; flex-direction: column; vertical-align: middle; margin-right: 1.6em;
+                font-weight: 400; border-left: .12em solid currentColor; padding-left: .45em; }
+  .el .wv .ev.done { opacity: .6; }
+  .el .wv .loc { font-size: .72em; opacity: .9; }
+  .el .wv.bars { display: flex; align-items: flex-end; gap: 5%; width: 76%; height: 66%; }
+  .el .wv.son { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4%; }
+  .el .wv.son .ring { width: 2.6em; height: 2.6em; border-radius: 50%; box-sizing: border-box; border: .2em solid #8fd3ff;
+    box-shadow: 0 0 .6em rgba(143, 211, 255, .7), inset 0 0 .5em rgba(143, 211, 255, .55); }
+  .el .wv.bars i { flex: 1; border-radius: 1em; background: currentColor; opacity: .85; }
+  .el .wv .art { aspect-ratio: 1; border-radius: 14%; vertical-align: middle; margin-left: .8em; }
+  .el .wv.wx { display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+               width: 84%; max-width: none; font-weight: 300; line-height: 1.1; }
+  .el .wv.wx .t { font-weight: 200; }
+  .el .wv.wx > span:first-child { margin-left: 12%; }  /* clear of the move grip */
+  .el .wv.wx svg { width: 1.3em; height: 1.3em; stroke-width: 1.5; }
+  .el.free { z-index: 2; background: none; border: 0; box-shadow: none; }
+  .el.free .grip { display: none; }
+  .el.free.selected { outline-offset: 4px; border-radius: 50% !important; }
+  .el .wv.ball { position: absolute; inset: 0; border-radius: 50%; max-width: none;
+                 background: radial-gradient(circle at 33% 28%, #fff 0 9%, rgba(255,255,255,0) 26%),
+                             radial-gradient(circle at 50% 50%, var(--g1) 0%, var(--g2) 68%, var(--g3) 100%);
+                 box-shadow: inset 0 0 0 1px #fff, 0 6px 10px rgba(160, 174, 192, .25); }
+  .el .wv.ball.black { background: #000; box-shadow: none; }
+  /* Flip clock: three cards straight on the desk, no tile (a still frame; on the desk they flip). */
+  .el.bare { background: none; border: 0; box-shadow: none; }
+  .el .wv.flip { display: flex; flex-direction: column; align-items: center; max-width: none; overflow: visible;
+                 font-weight: 300; font-variant-numeric: tabular-nums; }
+  .el .wv.flip b { flex: none; font-weight: inherit; text-align: center; border-radius: 14%;
+                   background: linear-gradient(#fff 50%, #eef2f6 50%); box-shadow: 0 3px 9px rgba(150, 165, 185, .35); }
+  /* The Drawn style, as on the desk: ink outlines and handwriting on white (see projector.html). */
+  #desk.drawn .el { background: #fff; border: 1.5px solid #1c1c1c; box-shadow: none; color: #1c1c1c;
+                    font-family: "Ink Free", "Segoe Print", "Comic Sans MS", cursive;
+                    border-radius: 8px 5px 9px 6px / 6px 9px 5px 8px !important; }
+  #desk.drawn .el .wv { font-weight: 400; }
+  #desk.drawn .el.free, #desk.drawn .el.poly, #desk.drawn .el.bare { background: none; border: 0; }
+  #desk.drawn .el.poly > svg.zone polygon { fill: none; stroke: #1c1c1c; stroke-dasharray: none; }
+  #desk.drawn .el .wv.flip b { background: #fff; box-shadow: none; border: 1.5px solid #1c1c1c; box-sizing: border-box; }
+  /* Drawn zones: just the outline, like on the desk. */
+  .el.poly { background: none; border: 0; box-shadow: none; }
+  .el.poly .grip { display: none; }
+  .el.poly > svg.zone { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; overflow: visible; }
+  .el.poly > svg.zone polygon { fill: rgba(236, 246, 255, .7); stroke: #9fcaf0; stroke-width: 2; stroke-dasharray: 7 5; stroke-linejoin: round; }
+  #desk.drawing { cursor: crosshair; }
+  /* one row per swipe: its name, what it does, and the value that action needs */
+  #air-rows .field { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; column-gap: 8px; }
+  #air-rows .field > div:not(:empty) { grid-column: 2; }
+  #draw-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 6; }
+  .opts { display: grid; gap: 6px; margin: 8px 0 4px; }
+  .opts label.check { display: flex; gap: 8px; align-items: center; font-weight: 500; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+  .swatches button { width: 24px; height: 24px; min-width: 0; padding: 0; border-radius: 50%;
+                     border: 2px solid transparent; box-shadow: inset 0 0 0 2px var(--card, #fff); }
+  .swatches button[aria-pressed="true"] { border-color: var(--text); }
+  .swatches button.none { background: linear-gradient(135deg, #fff 45%, #c0352b 45% 55%, #fff 55%);
+                          box-shadow: inset 0 0 0 1px var(--field-line); }
+  .el > svg { width: 42%; height: 42%; max-width: 64px; max-height: 64px; min-width: 14px; min-height: 14px; pointer-events: none; }
+  .el .cap {
+    max-width: 92%; font-size: 11px; line-height: 1.1; color: #555; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; pointer-events: none;
+  }
+  .el.selected { outline: 2.5px solid #0a84ff; outline-offset: 2px; z-index: 3; }
+  .el.touch, .el.hover { background: #ffffff; }
+  .el.fired { animation: flash .5s ease-out; }
+  .el.grabbed { opacity: .65; }
+  @keyframes flash { from { background: #b7f5c4; } }
+  /* Move grip (top left, as on the desk) and resize handle (bottom right). */
+  .el .grip {
+    position: absolute; left: 0; top: 0; background: rgba(255, 255, 255, .75); border-top-left-radius: 20%;
+    border-bottom-right-radius: 35%; display: grid; grid-template-columns: repeat(2, 3px); gap: 3px;
+    place-content: center; cursor: grab;
+  }
+  .el .grip i { width: 3px; height: 3px; border-radius: 50%; background: #b5bfcb; }
+  .el .resize {
+    position: absolute; right: -5px; bottom: -5px; width: 14px; height: 14px; border-radius: 50%;
+    background: #fff; border: 2px solid #0a84ff; cursor: nwse-resize; display: none;
+  }
+  .el.selected .resize { display: block; }
+  .guide { position: absolute; background: #ff3b8d; pointer-events: none; z-index: 5; }
+  .guide.v { top: 0; bottom: 0; width: 1px; }
+  .guide.h { left: 0; right: 0; height: 1px; }
+  #marquee { position: absolute; border: 1px solid #0a84ff; background: rgba(10, 132, 255, .1); pointer-events: none; z-index: 6; }
+  #readout {
+    position: absolute; z-index: 7; padding: 2px 7px; border-radius: 6px; font-size: 11.5px; pointer-events: none;
+    background: #1c1b19; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .ptr {
+    position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%;
+    border: 2px solid #0a84ff; pointer-events: none; z-index: 8;
+  }
+  .ptr.shadow2 { border-color: #1fb35a; }
+  .ptr.pressed { background: rgba(10, 132, 255, .35); }
+
+  .palette { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .palette button {
+    width: 100%; aspect-ratio: 1; height: auto; border-radius: 10px; background: var(--bg);
+    box-shadow: inset 0 0 0 1px var(--line); cursor: grab;
+  }
+  .palette button:hover { background: var(--btn-hover); }
+  .icon-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+  .icon-grid button { width: 100%; height: auto; aspect-ratio: 1; border-radius: 7px; background: var(--bg); }
+  .icon-grid button.active { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .icon-grid button svg { width: 17px; height: 17px; }
+  .xywh { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .xywh label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
+  .xywh input { width: 100%; }
+  ul.log { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+  ul.log li { padding: 6px 0; border-top: 1px solid var(--line); }
+  ul.log li:first-child { border-top: 0; }
+  .repeat { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; font-weight: 500; }
+  .repeat input[type=number] { width: 72px; }
+  kbd { font: 11.5px ui-monospace, Consolas, monospace; padding: 1px 5px; border-radius: 4px;
+        background: var(--bg); box-shadow: inset 0 -1px 0 var(--line), 0 0 0 1px var(--line); }
+  .keys { display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; font-size: 12.5px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header class="topbar" data-page="elements">
+  <span id="save-state" class="pill">loading…</span>
+  <span id="dry" class="pill warn" hidden title="Started with --dry-run">dry run</span>
+</header>
+<script src="/static/icons.js"></script>
+<script src="/static/ui.js"></script>
+
+<main class="layout">
+  <section class="card sticky">
+    <div class="card-head">
+      <div class="toolbar">
+        <button id="undo" data-icon="undo">Undo (Ctrl+Z)</button>
+        <button id="redo" data-icon="redo">Redo (Ctrl+Shift+Z)</button>
+        <span class="sep"></span>
+        <button id="dup" data-icon="copy">Duplicate (Ctrl+D)</button>
+        <button id="del" class="danger" data-icon="trash">Delete (Del)</button>
+        <span class="sep"></span>
+        <button id="tidy" data-icon="arrange_row">Tidy into a row</button>
+        <span class="sep"></span>
+        <button id="snap" data-icon="magnet">Snap to grid and edges</button>
+        <button id="grid" data-icon="grid">Show grid</button>
+        <button id="photo-btn" data-icon="image">Show the real desk behind</button>
+      </div>
+      <div class="row">
+        <select id="scene-select" aria-label="Scene"></select>
+        <button id="scene-new" data-icon="plus">New scene</button>
+        <button id="scene-copy" data-icon="copy">Copy scene</button>
+        <button id="scene-delete" class="danger" data-icon="trash">Delete scene</button>
+      </div>
+    </div>
+    <div id="desk">
+      <img id="photo" alt="" hidden>
+      <div id="grid-overlay" hidden></div>
+      <div class="hint" id="desk-hint" hidden>Drag something from the palette onto the desk,<br>or click a palette tile.</div>
+    </div>
+    <details class="fold">
+      <summary>How to use</summary>
+      <p class="note">Drag an element (or its dotted corner) to move it, the round handle to resize it. Shift-click or
+        drag a box to select several, then align them. On the desk, pinch an element to press it and pinch its dotted
+        corner to drag it around. Changes save by themselves.</p>
+      <div class="keys">
+        <kbd>Arrows</kbd><span>move 10 px (with Shift: 1 px)</span>
+        <kbd>Ctrl Z</kbd><span>undo; <kbd>Ctrl Shift Z</kbd> or <kbd>Ctrl Y</kbd> redo</span>
+        <kbd>Ctrl D</kbd><span>duplicate; <kbd>Ctrl C</kbd> / <kbd>Ctrl V</kbd> copy and paste</span>
+        <kbd>Ctrl A</kbd><span>select all; <kbd>Esc</kbd> select none</span>
+        <kbd>Del</kbd><span>delete; <kbd>[</kbd> <kbd>]</kbd> smaller / bigger</span>
+      </div>
+    </details>
+  </section>
+
+  <aside>
+    <!-- the element or elements picked on the desk: always above the tabs, whichever is open -->
+    <section class="card" id="editor" hidden>
+      <div class="card-head" style="margin-bottom:4px">
+        <h2>Element</h2>
+        <div class="toolbar">
+          <button id="ed-test" data-text="Test" data-icon="zap">Test now</button>
+          <button id="ed-dup" data-icon="copy">Duplicate</button>
+          <button id="ed-delete" class="danger" data-icon="trash">Delete</button>
+        </div>
+      </div>
+      <label class="field">Name <input type="text" id="ed-label" maxlength="40"></label>
+      <div id="ed-widget" hidden>
+        <div class="field" id="ed-sizes-box"><span>Size</span>
+          <div class="segmented" id="ed-sizes" role="group" aria-label="Widget size"></div></div>
+        <div class="opts" id="ed-options"></div>
+      </div>
+      <div class="field">
+        <div class="row" style="justify-content:space-between">
+          <span>Icon</span><span id="ed-icon-hint" class="muted" style="font-size:12px"></span>
+        </div>
+        <div id="ed-icons" class="icon-grid" role="radiogroup" aria-label="Icon"></div>
+      </div>
+      <label class="field">Action <select id="ed-type"></select></label>
+      <div id="ed-value"></div>
+      <label class="repeat">
+        <input type="checkbox" id="ed-repeat"> Keep pressing while held, every
+        <input type="number" id="ed-repeat-s" min="0.1" max="5" step="0.05"> s</label>
+      <div class="field">Position and size
+        <div class="xywh">
+          <label>X <input type="number" id="ed-x" step="10"></label>
+          <label>Y <input type="number" id="ed-y" step="10"></label>
+          <label>W <input type="number" id="ed-w" step="10" min="40"></label>
+          <label>H <input type="number" id="ed-h" step="10" min="40"></label>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button class="size" data-size="120" data-icon="size_s">Small</button>
+        <button class="size" data-size="180" data-icon="size_m">Medium</button>
+        <button class="size" data-size="260" data-icon="size_l">Large</button>
+      </div>
+    </section>
+
+    <section class="card" id="multi" hidden>
+      <div class="card-head" style="margin-bottom:8px">
+        <h2 id="multi-count">Selected</h2>
+        <div class="toolbar">
+          <button id="m-dup" data-icon="copy">Duplicate</button>
+          <button id="m-delete" class="danger" data-icon="trash">Delete</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button data-align="left" data-icon="align_left">Align left edges</button>
+        <button data-align="hcenter" data-icon="align_hcenter">Align centres (across)</button>
+        <button data-align="right" data-icon="align_right">Align right edges</button>
+        <span class="sep"></span>
+        <button data-align="top" data-icon="align_top">Align top edges</button>
+        <button data-align="vcenter" data-icon="align_vcenter">Align middles</button>
+        <button data-align="bottom" data-icon="align_bottom">Align bottom edges</button>
+      </div>
+      <div class="toolbar" style="margin-top:4px">
+        <button data-align="dist-h" data-icon="distribute_h">Space evenly across</button>
+        <button data-align="dist-v" data-icon="distribute_v">Space evenly down</button>
+        <button data-align="same" data-icon="same_size">Same size as the first picked</button>
+        <button data-align="row" data-icon="arrange_row">Tidy into a row</button>
+      </div>
+    </section>
+
+    <div class="tabs" data-tabs="elements" aria-label="Settings">
+      <button data-tab="add">Add</button>
+      <button data-tab="desk">Desk</button>
+      <button data-tab="services">Services</button>
+    </div>
+
+    <!-- Add: everything that can go on the desk -->
+    <div id="tab-add">
+    <section class="card">
+      <h2>Add to the desk</h2>
+      <div class="palette" id="palette"></div>
+      <div id="add-form" hidden style="margin-top:10px">
+        <label class="field" id="add-type-box" hidden>When touched <select id="add-type"></select></label>
+        <div id="add-value"></div>
+        <div class="row">
+          <button id="add-ok" class="primary" data-text="Add" data-icon="check">Add</button>
+          <button id="add-cancel" data-text="Cancel" data-icon="close">Cancel</button>
+        </div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="add-media" data-text="Media row" data-icon="music">Add the media controls row</button>
+        <button id="show-live" data-text="Live view" data-icon="pointer">Projector to live view</button>
+      </div>
+    </section>
+    </div>
+
+    <!-- Desk: how the whole scene looks and is pressed, and what was pressed -->
+    <div id="tab-desk">
+    <section class="card">
+      <h2>UI style</h2>
+      <div class="segmented wide" role="group" aria-label="How the elements look" style="margin-top:2px">
+        <button id="style-wii">Wii</button>
+        <button id="style-drawn">Drawn</button>
+      </div>
+      <p class="note" id="style-note"></p>
+    </section>
+
+    <section class="card">
+      <h2>Pressing</h2>
+      <div class="segmented wide" role="group" aria-label="How elements are pressed" style="margin-top:2px">
+        <button id="press-pinch" data-text="Pinch" data-icon="pinch">Press by pinching (a click)</button>
+        <button id="press-touch" data-text="Touch" data-icon="tap">Press by resting a fingertip on it</button>
+      </div>
+      <p class="note" id="press-note"></p>
+      <label class="slider" id="hold-box"><span class="slider-head">Touch time <b id="hold-v"></b></span>
+        <input type="range" id="hold" min="0.05" max="1.5" step="0.05"></label>
+    </section>
+
+    <section class="card">
+      <h2>Recent presses</h2>
+      <ul class="log" id="log"><li class="muted">None yet.</li></ul>
+    </section>
+    </div>
+
+    <!-- Services: what the widgets and gestures connect to -->
+    <div id="tab-services">
+    <section class="card">
+      <h2>Google Calendar</h2>
+      <div id="cal-state" class="callout" style="margin-bottom:8px">…</div>
+      <div class="field" style="margin:4px 0 10px">Ticker colour
+        <div id="cal-colors" class="swatches" role="group" aria-label="Ticker colour"></div>
+        <p class="note" id="cal-color-note" style="margin-top:2px">For events without their own colour.</p>
+      </div>
+
+      <!-- Signed in: who, and a way out -->
+      <div id="g-signed-in" class="row" hidden>
+        <button id="g-sign-out" class="danger" data-text="Sign out" data-icon="unlink">Sign out of Google</button>
+      </div>
+
+      <!-- Client saved, not signed in yet -->
+      <div id="g-ready" hidden>
+        <div class="row">
+          <button id="g-sign-in" class="primary" data-text="Sign in with Google" data-icon="enter">Sign in with Google</button>
+          <button id="g-change" data-text="Change client" data-icon="sliders">Change client</button>
+        </div>
+        <p class="note">Opens Google in a new tab. Allow "See your calendars"; ShadowDesk only reads them and
+          refreshes every minute.</p>
+      </div>
+
+      <button id="g-show" data-text="Use Google sign-in" data-icon="enter" hidden>Use Google sign-in instead</button>
+
+      <!-- No client yet: the one-time Google Cloud setup -->
+      <div id="g-setup" hidden>
+        <p class="note" style="margin:0 0 4px">Google sign-in needs a client ID and secret from your own Google Cloud project.</p>
+        <details class="fold" style="margin-top:4px">
+        <summary>How to get them (once, about 5 minutes)</summary>
+        <ol class="note setup-steps">
+          <li>Open <b>console.cloud.google.com</b> and create a project (any name).</li>
+          <li><b>APIs &amp; Services → Library</b>: find <b>Google Calendar API</b> and press Enable.</li>
+          <li><b>OAuth consent screen</b>: choose External, fill in the app name and your email, then press
+            <b>Publish app</b>. (Left in Testing, Google ends the sign-in every 7 days. Signing in, you'll see
+            "Google hasn't verified this app": it's your own, so choose Advanced → Go to it.)</li>
+          <li><b>Credentials → Create credentials → OAuth client ID</b>, type <b>Desktop app</b>.</li>
+          <li>Copy the client ID and secret below, or download the JSON and paste all of it.</li>
+        </ol>
+        </details>
+        <label class="field">Client ID
+          <input id="g-id" placeholder="….apps.googleusercontent.com" autocomplete="off" spellcheck="false"></label>
+        <label class="field">Client secret
+          <input type="password" id="g-secret" autocomplete="off" spellcheck="false"></label>
+        <details class="fold">
+          <summary>Paste the downloaded JSON instead</summary>
+          <textarea id="g-json" rows="4" spellcheck="false" placeholder='{"installed":{"client_id":…}}'></textarea>
+        </details>
+        <div class="row">
+          <button id="g-save" class="primary" data-text="Save client" data-icon="save">Save client</button>
+        </div>
+        <p class="note">The secret stays in data/ on this computer and is never shown again.</p>
+      </div>
+
+      <details class="fold" id="cal-ical">
+        <summary>Or use an address: Apps Script (every event's colour) or iCal</summary>
+        <p class="note"><b>Apps Script</b> works with school accounts that block Google sign-in, is live, and
+          brings each event's own colour:</p>
+        <ol class="note setup-steps">
+          <li>Copy the script: <button id="cal-copy-script" data-text="Copy script" data-icon="copy">Copy script</button></li>
+          <li>Open <b>script.google.com</b> with the calendar's account, press <b>New project</b>, replace
+            everything in the editor with the script, and save.</li>
+          <li><b>Deploy → New deployment</b>, gear → <b>Web app</b>. Execute as <b>Me</b>, who has access
+            <b>Anyone</b>. Deploy, and allow it to see your calendars.</li>
+          <li>Copy the <b>Web app URL</b> (ends in /exec) and paste it below.</li>
+        </ol>
+        <div id="cal-form">
+          <label class="field">Apps Script web app URL, or secret iCal address
+            <input type="password" id="cal-url" placeholder="https://script.google.com/macros/s/…/exec"
+                   autocomplete="off" spellcheck="false"></label>
+          <div class="row">
+            <button id="cal-connect" data-text="Connect" data-icon="link">Connect</button>
+            <button id="cal-disconnect" class="danger" data-text="Disconnect" data-icon="unlink">Disconnect</button>
+          </div>
+        </div>
+        <p class="note">Either address lets anyone holding it see your calendar, so it's kept only on this
+          computer. The <b>iCal address</b> (Google Calendar: Settings, your calendar, "Integrate calendar") needs
+          no script, but has no colours and Google only updates it every few hours. Google sign-in wins when it's
+          set up too.</p>
+      </details>
+      <p class="note">Add the calendar widget from the palette: it scrolls today's events across the top of the desk.</p>
+    </section>
+
+    <section class="card">
+      <h2>Weather</h2>
+      <p class="note" id="wx-state">Not set up.</p>
+      <label class="field">Town or city
+        <input type="text" id="wx-place" placeholder="Berkeley, or Paris, France" autocomplete="off"></label>
+      <div class="row">
+        <button id="wx-set" data-text="Use this place" data-icon="check">Use this place</button>
+        <button id="wx-clear" class="danger" data-text="Forget" data-icon="unlink">Forget the place</button>
+      </div>
+      <p class="note">From Open-Meteo: free, no account, refreshed every 15 minutes. Only the place's name and
+        position leave this computer. Add the weather widget from the palette; pick °F or °C per widget.</p>
+    </section>
+
+    <section class="card" id="air-card">
+      <h2>Airtouch swipes</h2>
+      <p class="note" id="air-state"></p>
+      <div id="air-rows"></div>
+      <p class="note">Turn Airtouch on, pick the webcam and watch what it sees on the <a href="/airtouch">Airtouch</a> page.</p>
+    </section>
+    </div>
+  </aside>
+</main>
+
+<script>
+  tabs(document.querySelector('[data-tabs="elements"]'));
+
+  // Kept in step with GRIP_* in zones.py and projector.html.
+  const GRIP_FRACTION = 0.32, GRIP_MIN = 36, GRIP_MAX = 72;
+  const MIN_SIZE = 40, GAP = 30;
+  const REPEAT_DEFAULT = { volume_up: 0.35, volume_down: 0.35 };
+  const ELEMENT_ICONS = [
+    "play_pause", "next", "previous", "volume_up", "volume_down", "mute",
+    "keyboard", "globe", "launch", "layers", "star", "home", "music", "bulb", "power", "zap",
+  ];
+  const ICON_LABELS = {
+    play_pause: "Play / pause", next: "Next", previous: "Previous", volume_up: "Volume up",
+    volume_down: "Volume down", mute: "Mute", keyboard: "Shortcut", globe: "Website", launch: "Open app",
+    layers: "Scene", star: "Star", home: "Home", music: "Music", bulb: "Bulb", power: "Power", zap: "Zap",
+  };
+
+  let projector = { width: 1920, height: 1080 };
+  let scene = { hold: 0.25, press: "pinch", style: "wii", zones: [] };
+  let sceneName = null, sceneNames = [];
+  let actions = {};
+  let sel = [];               // selected element ids; the first is the "primary"
+  let clipboard = [];
+  let history = [], future = [];
+  let saveTimer = null, saveSeq = 0;
+  let log = [];
+  let ws = null;
+  let pendingAdd = null;      // a palette item waiting for its value: {type, x, y}
+  const prefs = loadPrefs();
+
+  function loadPrefs() {
+    try { return { snap: true, grid: false, photo: false, ...JSON.parse(localStorage.getItem("elements-prefs") || "{}") }; }
+    catch { return { snap: true, grid: false, photo: false }; }
+  }
+  function savePrefs() { try { localStorage.setItem("elements-prefs", JSON.stringify(prefs)); } catch { /* per page only */ } }
+
+  // ---------- helpers ----------
+
+  const byId = (id) => scene.zones.find((z) => z.id === id);
+  const selected = () => sel.map(byId).filter(Boolean);
+  const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+  const scale = () => $("desk").clientWidth / projector.width;
+  const gripSize = (z) => clamp(Math.min(z.w, z.h) * GRIP_FRACTION, GRIP_MIN, GRIP_MAX);
+  const typing = (el) => el && (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA");
+
+  const WIDGETS = { clock: "Clock", calendar: "Calendar ticker", now_playing: "Now playing", weather: "Weather", bars: "Volume bars", ball: "Glass ball", assistant: "Son", timer: "Stopwatch", volume: "Volume slider", flip_clock: "Flip clock" };
+  let widgetOptions = {};     // each widget's settings, from the server (zones.WIDGET_OPTIONS)
+  let calendar = { connected: false, events: [] };
+  let playing = null;
+  let weather = { configured: false, current: null };
+  // Phone-widget sizes, in projector px for a 1080-high desk (scaled to the real one).
+  const SIZES = { small: ["S", 240, 240], medium: ["M", 510, 240], large: ["L", 510, 510],
+                  ball_s: ["S", 80, 80], ball_m: ["M", 110, 110], ball_l: ["L", 160, 160] };
+  const WIDGET_SIZES = { clock: ["small", "medium"], weather: ["small", "medium", "large"], bars: ["small", "medium"], assistant: ["small", "medium"], timer: ["small", "medium"], ball: ["ball_s", "ball_m", "ball_l"] };
+  const BALL_TINTS = {
+    black: ["#000000", "#000000", "#000000"], clear: ["#ffffff", "#eef4fa", "#cfdbe8"], blue: ["#f4faff", "#dcebfb", "#b9d3ef"],
+    green: ["#f6fdf8", "#dcf2e4", "#bcdfc9"], rose: ["#fff7fa", "#fbe1ea", "#efc3d2"],
+    amber: ["#fffaf0", "#fbecd0", "#efd3a3"],
+  };
+
+  function defaultOptions(kind) {
+    const out = {};
+    for (const [k, o] of Object.entries(widgetOptions[kind] || {})) out[k] = o.choices ? Object.keys(o.choices)[0] : o.default;
+    return out;
+  }
+  function sizeOf(name) {
+    const k = projector.height / 1080;
+    return [Math.round(SIZES[name][1] * k / 10) * 10, Math.round(SIZES[name][2] * k / 10) * 10];
+  }
+
+  function nameOf(z) { return z.label || (z.widget ? WIDGETS[z.widget] : labelFor(z.action)); }
+
+  function labelFor(action) {
+    if (!action) return "";
+    const spec = actions[action.type], v = action[spec.field];
+    if (spec.options && spec.options[v]) return action.type === "scene" ? `Scene: ${v}` : spec.options[v];
+    if (action.type === "keys") return v;
+    if (action.type === "open_url") { try { return new URL(v).hostname.replace(/^www\./, ""); } catch { return "Website"; } }
+    if (action.type === "open") return v.split(/[\\/]/).pop().replace(/\.[^.]+$/, "") || "Open";
+    return spec.default_label || spec.label;
+  }
+
+  async function checkAction(type, value) {
+    const spec = actions[type];
+    return (await api("/api/actions/check", { method: "POST", body: { type, [spec.field]: value } })).action;
+  }
+
+  function uniqueId(base) {
+    base = (base || "element").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "element";
+    let id = base, n = 2;
+    while (byId(id)) id = `${base}-${n++}`;
+    return id;
+  }
+
+  // The first spot, scanning from the top left, where a w x h element fits
+  // without touching another; the middle of the desk if there's none.
+  function freeSpot(w, h, others = scene.zones) {
+    const clear = (x, y) => others.every((z) =>
+      x + w + GAP <= z.x || z.x + z.w + GAP <= x || y + h + GAP <= z.y || z.y + z.h + GAP <= y);
+    for (let y = GAP; y + h + GAP <= projector.height; y += 20)
+      for (let x = GAP; x + w + GAP <= projector.width; x += 20)
+        if (clear(x, y)) return [x, y];
+    return [Math.round((projector.width - w) / 2), Math.round((projector.height - h) / 2)];
+  }
+
+  // ---------- history and saving ----------
+
+  const snapshot = () => JSON.stringify({ hold: scene.hold, press: scene.press, style: scene.style, zones: scene.zones });
+
+  function remember() {
+    history.push(snapshot());
+    if (history.length > 100) history.shift();
+    future = [];
+  }
+
+  // Make a change: remember the state before it, apply, redraw, save.
+  function change(fn) {
+    remember();
+    fn();
+    commit();
+  }
+
+  function commit() {
+    render();
+    $("save-state").textContent = "saving…";
+    $("save-state").className = "pill";
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, 300);
+  }
+
+  async function save() {
+    saveTimer = null;
+    const seq = ++saveSeq;
+    try {
+      await api("/api/scene", { method: "PUT", body: { hold: scene.hold, press: scene.press, style: scene.style, zones: scene.zones } });
+      if (seq !== saveSeq) return;  // a newer save is on its way
+      $("save-state").textContent = `${sceneName} · saved`;
+      $("save-state").className = "pill ok";
+    } catch (e) {
+      $("save-state").textContent = "not saved";
+      $("save-state").className = "pill bad";
+      toast(e.message, true);
+    }
+  }
+
+  function restore(state) {
+    const s = JSON.parse(state);
+    scene.hold = s.hold; scene.press = s.press; scene.style = s.style; scene.zones = s.zones;
+    sel = sel.filter(byId);
+    commit();
+  }
+  function undo() { if (history.length) { future.push(snapshot()); restore(history.pop()); } }
+  function redo() { if (future.length) { history.push(snapshot()); restore(future.pop()); } }
+
+  // ---------- drawing ----------
+
+  function render() {
+    const desk = $("desk"), s = scale();
+    desk.querySelectorAll(".el").forEach((e) => e.remove());
+    for (const z of scene.zones) {
+      const el = document.createElement("div");
+      el.className = "el" + (z.widget === "ball" ? " free" : "") + (z.widget === "flip_clock" ? " bare" : "") + (z.shape ? " poly" : "") + (sel.includes(z.id) ? " selected" : "");
+      el.id = "el-" + z.id;
+      el.dataset.id = z.id;
+      el.title = z.widget ? nameOf(z) : `${nameOf(z)}: ${labelFor(z.action)}`;
+      Object.assign(el.style, { left: z.x * s + "px", top: z.y * s + "px", width: z.w * s + "px", height: z.h * s + "px" });
+      const g = gripSize(z) * s;
+      el.style.borderRadius = z.shape ? "0" : Math.min(z.w, z.h) * 0.22 * s + "px";
+      const outline = z.shape ? `<svg class="zone" viewBox="0 0 100 100" preserveAspectRatio="none"><polygon vector-effect="non-scaling-stroke" points="${
+        z.shape.map(([u, v]) => `${(u * 100).toFixed(2)},${(v * 100).toFixed(2)}`).join(" ")}"/></svg><div class="cap"></div>` : "";
+      el.innerHTML = (z.shape ? outline : z.widget ? '<div class="wv"></div>' : iconSvg(z.icon || defaultElementIcon(z.action)) +
+        (z.h * s > 46 ? '<div class="cap"></div>' : "")) +
+        `<div class="grip" style="width:${g}px;height:${g}px"><i></i><i></i><i></i><i></i></div><div class="resize"></div>`;
+      const cap = el.querySelector(".cap");
+      if (cap) cap.textContent = nameOf(z);
+      if (z.widget) previewWidget(el.querySelector(".wv"), z, s);
+      desk.appendChild(el);
+    }
+    $("desk-hint").hidden = scene.zones.length > 0;
+    $("undo").disabled = !history.length;
+    $("redo").disabled = !future.length;
+    $("dup").disabled = $("del").disabled = !sel.length;
+    $("tidy").disabled = scene.zones.length < 2;
+    renderPanels();
+  }
+
+  function previewWidget(box, z, s) {
+    const H = z.h * s;
+    if (z.widget === "clock") {
+      box.style.fontSize = Math.min(H * 0.5, z.w * s * 0.18) + "px";
+      box.style.fontVariantNumeric = "tabular-nums";
+      const d = new Date(), o = z.options || {}, pad = (n) => String(n).padStart(2, "0");  // as on the desk: no AM/PM
+      box.textContent = (o.hour24 ? pad(d.getHours()) : d.getHours() % 12 || 12) + ":" + pad(d.getMinutes()) +
+        (o.seconds === false ? "" : ":" + pad(d.getSeconds()));
+    } else if (z.widget === "flip_clock") {
+      const d = new Date(), o = z.options || {}, pad = (n) => String(n).padStart(2, "0");
+      const c = Math.min(z.w * s * 0.94, H / 3.2);  // as on the desk: three cards and two gaps
+      box.className = "wv flip";
+      box.style.fontSize = c * 0.62 + "px";
+      box.style.gap = c * 0.1 + "px";
+      box.innerHTML = [o.hour24 ? pad(d.getHours()) : d.getHours() % 12 || 12, pad(d.getMinutes()), pad(d.getSeconds())]
+        .map((v) => `<b style="width:${c}px;height:${c}px;line-height:${c}px">${v}</b>`).join("");
+    } else if (z.widget === "calendar") {
+      const today = (calendar.events || []).filter((e) => e.today);
+      box.style.fontSize = H * (today.some((e) => e.location) ? 0.36 : 0.42) + "px";
+      if (!calendar.connected || !today.length) {
+        box.textContent = !calendar.connected ? "Calendar ticker: connect a calendar" : "Nothing on today";
+      } else {
+        box.textContent = "";
+        for (const e of today) {  // as on the desk: each in its colour, the location underneath
+          const ev = document.createElement("span");
+          ev.className = "ev" + (e.done ? " done" : "");
+          const colour = e.color || calendar.color;
+          if (colour) ev.style.color = colour;
+          const title = document.createElement("span");
+          title.textContent = (e.all_day ? "All day" : new Date(e.start).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })) + "  " + e.title;
+          ev.append(title);
+          if (e.location) {
+            const loc = document.createElement("span");
+            loc.className = "loc";
+            loc.textContent = e.location;
+            ev.append(loc);
+          }
+          box.append(ev);
+        }
+      }
+    } else if (z.widget === "weather") {
+      const o = z.options || {}, c = weather.current, u = Math.min(H, z.w * s);
+      const deg = (t) => Math.round(o.units === "c" ? t : t * 9 / 5 + 32) + "°";
+      box.className = "wv wx";
+      box.style.fontSize = u * 0.1 + "px";
+      if (!weather.configured || !c) {
+        box.textContent = !weather.configured ? "Weather: set a place below" : weather.error || "Loading the weather…";
+      } else {
+        box.innerHTML = `<span></span><span class="t" style="font-size:3.2em"></span>${iconSvg(c.kind)}<span></span>`;
+        const [place, temp, , text] = box.children;
+        place.textContent = weather.place;
+        temp.textContent = deg(c.temp);
+        text.textContent = `${c.text}  H:${deg(c.hi)} L:${deg(c.lo)}`;
+      }
+    } else if (z.widget === "timer") {
+      box.style.fontSize = Math.min(H, z.w * s) * 0.28 + "px";
+      box.textContent = "00:00";
+    } else if (z.widget === "volume") {
+      const g = gripSize(z) * s, th = Math.min(H * 0.2, 26 * s), kn = Math.min(H * 0.5, th * 2.4);
+      box.className = "wv vol";  // a frozen frame at 64%; on the desk the knob follows the system volume
+      box.style.cssText = "position:absolute;inset:0;max-width:none";
+      box.innerHTML = `<div style="position:absolute;left:${g}px;right:${g}px;top:50%;height:${th}px;transform:translateY(-50%);border-radius:99px;background:#e4eaf1">` +
+        '<i style="position:absolute;inset:0 auto 0 0;width:64%;border-radius:99px;background:#bfe3fb"></i>' +
+        `<b style="position:absolute;left:64%;top:50%;width:${kn}px;height:${kn}px;transform:translate(-50%,-50%);border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(150,165,185,.6)"></b></div>`;
+    } else if (z.widget === "bars") {
+      box.className = "wv bars";  // a frozen frame; on the desk they dance while something plays
+      box.innerHTML = [.45, .8, .6, 1, .7, .9, .5].map((h) => `<i style="height:${h * 100}%"></i>`).join("");
+    } else if (z.widget === "assistant") {
+      box.className = "wv son";  // a still ring; on the desk it glows, breathes and reacts as he listens, thinks and talks
+      box.style.fontSize = Math.min(H, z.w * s) * 0.12 + "px";
+      box.innerHTML = '<i class="ring"></i><span>Press to talk</span>';
+    } else if (z.widget === "ball") {
+      // the element is the ball itself, where it starts; on the desk it rolls off from there
+      const name = BALL_TINTS[(z.options || {}).tint] ? z.options.tint : "black";
+      const tint = BALL_TINTS[name];
+      box.className = "wv ball" + (name === "black" ? " black" : "");
+      ["--g1", "--g2", "--g3"].forEach((k, i) => box.style.setProperty(k, tint[i]));
+    } else if (z.widget === "now_playing") {
+      box.style.fontSize = H * 0.22 + "px";
+      box.textContent = playing ? `${playing.title}  ·  ${playing.artist || playing.app || ""}` : "Now playing";
+      if (playing && playing.art) {  // the cover on the right, as on the desk
+        const img = document.createElement("img");
+        img.className = "art";
+        img.alt = "";
+        img.src = `/api/now-playing/art?v=${encodeURIComponent(playing.art)}`;
+        img.style.height = H * 0.74 + "px";
+        box.append(img);
+      }
+    }
+  }
+  setInterval(() => document.querySelectorAll(".el").forEach((el) => {
+    const z = byId(el.dataset.id);
+    if (z && (z.widget === "clock" || z.widget === "flip_clock")) previewWidget(el.querySelector(".wv"), z, scale());
+  }), 1000);
+
+  function renderPanels() {
+    const zs = selected();
+    $("editor").hidden = zs.length !== 1;
+    $("multi").hidden = zs.length < 2;
+    if (zs.length > 1) $("multi-count").textContent = `${zs.length} selected`;
+    if (zs.length === 1) renderEditor(zs[0]);
+    const drawn = scene.style === "drawn";
+    $("desk").classList.toggle("drawn", drawn);
+    $("style-wii").className = drawn ? "" : "active";
+    $("style-drawn").className = drawn ? "active" : "";
+    $("style-note").textContent = drawn
+      ? "Thin ink outlines and handwriting on bare white, as if drawn on the desk with a pen."
+      : "Light glass tiles with a soft glow.";
+    const pinch = scene.press === "pinch";
+    $("press-pinch").classList.toggle("active", pinch);
+    $("press-touch").classList.toggle("active", !pinch);
+    $("hold-box").hidden = pinch;
+    $("press-note").textContent = pinch
+      ? "Pinch thumb and finger over an element to press it. Resting on it does nothing, so you can point freely."
+      : "Rest a fingertip on an element for the touch time to press it. Pinch still drags elements by their corner.";
+    $("hold").value = scene.hold;
+    $("hold-v").textContent = scene.hold.toFixed(2) + " s";
+  }
+
+  function renderEditor(z) {
+    if (document.activeElement !== $("ed-label")) $("ed-label").value = z.label;
+    $("ed-label").placeholder = nameOf(z);
+    const hasAction = !!z.action;
+    // Clock and calendar only show; now playing and buttons press an action.
+    $("ed-icons").parentElement.hidden = !!z.widget || !!z.shape;
+    $("ed-widget").hidden = !z.widget;
+    if (z.widget) renderWidgetEditor(z);
+    $("ed-type").parentElement.hidden = $("ed-value").hidden = $("ed-repeat").parentElement.hidden = !hasAction;
+    $("ed-test").hidden = !hasAction;
+    if (!z.widget) renderIconPicker(z);
+    if (!hasAction) {
+      for (const k of ["x", "y", "w", "h"]) if (document.activeElement !== $("ed-" + k)) $("ed-" + k).value = Math.round(z[k]);
+      return;
+    }
+    $("ed-type").value = z.action.type;
+    valueControl($("ed-value"), z.action.type, z.action[actions[z.action.type].field], commitEditorAction);
+    $("ed-repeat").checked = z.repeat !== null;
+    $("ed-repeat-s").value = z.repeat ?? 0.35;
+    $("ed-repeat-s").disabled = z.repeat === null;
+    for (const k of ["x", "y", "w", "h"]) if (document.activeElement !== $("ed-" + k)) $("ed-" + k).value = Math.round(z[k]);
+  }
+
+  // Like editing a phone widget: pick a size, then its settings.
+  function renderWidgetEditor(z) {
+    const sizes = WIDGET_SIZES[z.widget] || [];
+    $("ed-sizes-box").hidden = !sizes.length;
+    const box = $("ed-sizes");
+    box.innerHTML = "";
+    for (const name of sizes) {
+      const [w, h] = sizeOf(name), b = document.createElement("button");
+      b.textContent = SIZES[name][0];
+      b.title = `${w} × ${h}`;
+      b.className = z.w === w && z.h === h ? "active" : "";
+      b.onclick = () => change(() => {
+        const cx = z.x + z.w / 2, cy = z.y + z.h / 2;
+        z.w = w; z.h = h;
+        z.x = clamp(Math.round((cx - w / 2) / 10) * 10, 0, projector.width - w);
+        z.y = clamp(Math.round((cy - h / 2) / 10) * 10, 0, projector.height - h);
+      });
+      box.appendChild(b);
+    }
+    const opts = $("ed-options");
+    opts.innerHTML = "";
+    z.options = { ...defaultOptions(z.widget), ...(z.options || {}) };
+    for (const [key, o] of Object.entries(widgetOptions[z.widget] || {})) {
+      const label = document.createElement("label");
+      if (o.choices) {
+        label.className = "field";
+        label.textContent = o.label + " ";
+        const sel = document.createElement("select");
+        for (const [v, text] of Object.entries(o.choices)) sel.add(new Option(text, v));
+        sel.value = z.options[key];
+        sel.onchange = () => change(() => { z.options = { ...z.options, [key]: sel.value }; });
+        label.appendChild(sel);
+      } else {
+        label.className = "check";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = !!z.options[key];
+        box.onchange = () => change(() => { z.options = { ...z.options, [key]: box.checked }; });
+        label.append(box, o.label);
+      }
+      opts.appendChild(label);
+    }
+  }
+
+  function renderIconPicker(z) {
+    const box = $("ed-icons");
+    box.innerHTML = "";
+    const def = defaultElementIcon(z.action), active = z.icon || def;
+    $("ed-icon-hint").textContent = z.icon ? "click again for the default" : `default: ${ICON_LABELS[def] || def}`;
+    for (const ic of ELEMENT_ICONS) {
+      const b = document.createElement("button");
+      b.className = "icon" + (ic === active ? " active" : "");
+      b.setAttribute("aria-label", ICON_LABELS[ic]);
+      b.dataset.tip = ICON_LABELS[ic];
+      b.innerHTML = iconSvg(ic);
+      b.onclick = () => change(() => { z.icon = z.icon === ic ? null : ic; });
+      box.appendChild(b);
+    }
+  }
+
+  function renderLog() {
+    const ul = $("log");
+    if (!log.length) { ul.innerHTML = '<li class="muted">None yet.</li>'; return; }
+    ul.innerHTML = "";
+    for (const e of log.slice(0, 8)) {
+      const li = document.createElement("li");
+      li.innerHTML = `<span class="muted">${new Date(e.time * 1000).toLocaleTimeString()}</span> <b></b> <span class="${e.ok ? "" : "bad"}"></span>`;
+      li.querySelector("b").textContent = e.label || e.id;
+      li.querySelector("span:last-child").textContent = "· " + e.result;
+      ul.appendChild(li);
+    }
+  }
+
+  function renderOverlays() {
+    const s = scale(), photo = $("photo"), grid = $("grid-overlay");
+    grid.hidden = !prefs.grid;
+    grid.style.backgroundImage = "linear-gradient(to right, rgba(0,0,0,.07) 1px, transparent 1px)," +
+      "linear-gradient(to bottom, rgba(0,0,0,.07) 1px, transparent 1px)";
+    grid.style.backgroundSize = `${100 * s}px ${100 * s}px`;
+    if (prefs.photo && !photo.src) photo.src = "/api/calibration/warped/stream?t=" + Date.now();
+    if (!prefs.photo) photo.removeAttribute("src");
+    photo.hidden = !prefs.photo;
+    for (const [id, on] of [["snap", prefs.snap], ["grid", prefs.grid], ["photo-btn", prefs.photo]]) $(id).classList.toggle("active", on);
+  }
+  $("photo").onerror = () => {
+    if (prefs.photo) { toast("The desk photo needs a camera and a calibration.", true); prefs.photo = false; savePrefs(); renderOverlays(); }
+  };
+
+  // ---------- value controls (list or typed) ----------
+
+  function fillTypeSelect(sel) {
+    sel.innerHTML = "";
+    for (const [type, spec] of Object.entries(actions)) {
+      const o = document.createElement("option");
+      o.value = type; o.textContent = spec.label;
+      sel.appendChild(o);
+    }
+  }
+
+  function valueControl(box, type, value, onCommit) {
+    const spec = actions[type];
+    if (box.dataset.type !== type) {
+      box.dataset.type = type;
+      box.innerHTML = "";
+      let input;
+      if (spec.options) {
+        input = document.createElement("select");
+        for (const [v, label] of Object.entries(spec.options)) {
+          const o = document.createElement("option");
+          o.value = v; o.textContent = label;
+          input.appendChild(o);
+        }
+      } else {
+        input = document.createElement("input");
+        input.type = "text";
+        input.placeholder = spec.placeholder || "";
+      }
+      input.onchange = () => onCommit(input.value);
+      const label = document.createElement("label");
+      label.className = "field";
+      label.textContent = ({ key: "Key", keys: "Keys", url: "Address", path: "Path", scene: "Scene", command: "Command" }[spec.field] || "Value") + " ";
+      label.appendChild(input);
+      box.appendChild(label);
+    }
+    const input = box.querySelector("select, input");
+    if (document.activeElement !== input) input.value = value ?? (spec.options ? Object.keys(spec.options)[0] || "" : "");
+    return input;
+  }
+  const currentValue = (box) => box.querySelector("select, input").value;
+
+  // ---------- adding ----------
+
+  function paletteItems() {
+    const items = [
+      { widget: "clock", icon: "clock", label: "Clock" },
+      { widget: "flip_clock", icon: "flip_clock", label: "Flip clock (hours, minutes and seconds stacked, no tile)" },
+      { widget: "calendar", icon: "calendar", label: "Calendar ticker (scrolls across the top)" },
+      { widget: "now_playing", icon: "music", label: "Now playing" },
+      { widget: "weather", icon: "partly", label: "Weather" },
+      { widget: "bars", icon: "volume", label: "Volume bars" },
+      { widget: "assistant", icon: "sparkle", label: "Son (voice assistant: press to talk)" },
+      { widget: "ball", icon: "ball", label: "Glass ball (push it around with your hand's shadow)" },
+      { widget: "timer", icon: "stopwatch", label: "Stopwatch (counts up, rings every X min; press to start, pause or reset)" },
+      { widget: "volume", icon: "sliders", label: "Volume slider (pinch and drag along it)" },
+      { draw: true, icon: "crosshair", label: "Draw a zone (outline an area on the desk, then choose what it does)" },
+    ];
+    for (const [key, label] of Object.entries(actions.media?.options || {}))
+      items.push({ type: "media", value: key, icon: key, label });
+    items.push({ type: "keys", icon: "keyboard", label: "Keyboard shortcut" });
+    items.push({ type: "open_url", icon: "globe", label: "Website" });
+    items.push({ type: "open", icon: "launch", label: "App or file" });
+    items.push({ type: "scene", icon: "layers", label: "Switch scene" });
+    items.push({ type: "arduino", icon: "bulb", label: "Arduino: switch a lamp or relay" });
+    items.push({ type: "http_get", icon: "bulb", label: "Smart device: call an address (GET)" });
+    items.push({ type: "http_post", icon: "bulb", label: "Smart device: call an address (POST)" });
+    return items.filter((it) => it.widget || it.draw || actions[it.type]);
+  }
+
+  function renderPalette() {
+    const box = $("palette");
+    box.innerHTML = "";
+    paletteItems().forEach((it, i) => {
+      const b = document.createElement("button");
+      b.draggable = true;
+      b.dataset.icon = it.icon;
+      b.dataset.label = `${it.label}: click to add, or drag onto the desk`;
+      b.onclick = () => startAdd(it, null);
+      b.ondragstart = (ev) => { ev.dataTransfer.setData("text/plain", String(i)); ev.dataTransfer.effectAllowed = "copy"; };
+      box.appendChild(b);
+    });
+  }
+
+  function addElement(action, at) {
+    const w = 180, h = 180;
+    let [x, y] = at ? [at[0] - w / 2, at[1] - h / 2] : freeSpot(w, h);
+    x = clamp(Math.round(x / 10) * 10, 0, projector.width - w);
+    y = clamp(Math.round(y / 10) * 10, 0, projector.height - h);
+    const label = labelFor(action).slice(0, 40);
+    const z = { id: uniqueId(action[actions[action.type].field] && actions[action.type].options ? action[actions[action.type].field] : label),
+                label, x, y, w, h, action, repeat: REPEAT_DEFAULT[action.key] ?? null, icon: null };
+    change(() => { scene.zones.push(z); sel = [z.id]; });
+  }
+
+  // Lists add straight away; typed values (a shortcut, a website, a path) ask first.
+  function addWidget(kind, at) {
+    const W = projector.width, H = projector.height;
+    let z;
+    if (kind === "calendar") {
+      // A ticker strip right across the top of the desk.
+      z = { x: 0, y: 0, w: W, h: Math.round(H * 0.075) };
+    } else {
+      const [w, h] = kind === "clock" ? [380, 170] : kind === "flip_clock" ? [200, 640] : kind === "weather" ? sizeOf("medium")
+        : kind === "bars" || kind === "assistant" || kind === "timer" ? sizeOf("small") : kind === "ball" ? sizeOf("ball_m") : kind === "volume" ? [560, 130] : [560, 150];
+      let [x, y] = at ? [at[0] - w / 2, at[1] - h / 2] : freeSpot(w, h);
+      z = { x: clamp(Math.round(x / 10) * 10, 0, W - w), y: clamp(Math.round(y / 10) * 10, 0, H - h), w, h };
+    }
+    const action = kind === "now_playing" ? { type: "media", key: "play_pause" } : null;
+    const el = { id: uniqueId(kind), label: "", ...z, action, repeat: null, icon: null, widget: kind, options: defaultOptions(kind) };
+    change(() => { scene.zones.push(el); sel = [el.id]; });
+  }
+
+  // A drawn zone: click its corners on the desk. It's stored as its bounding rectangle plus the outline
+  // as 0..1 points inside it, so moving or resizing the rectangle moves the outline too.
+  let drawing = null;  // {pts: [[x, y]...] in projector px, at: where the pointer is}
+
+  function startDraw() {
+    pendingAdd = null;
+    $("add-form").hidden = true;
+    drawing = { pts: [], at: null };
+    sel = [];
+    desk.classList.add("drawing");
+    render();
+    renderDraw();
+    toast("Click the zone's corners on the desk. Double-click, Enter, or its first dot finishes; Esc cancels.");
+  }
+  function cancelDraw() {
+    drawing = null;
+    desk.classList.remove("drawing");
+    renderDraw();
+  }
+  function renderDraw() {
+    let svg = $("draw-svg");
+    if (!drawing) { svg?.remove(); return; }
+    if (!svg) {
+      svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.id = "draw-svg";
+      desk.appendChild(svg);
+    }
+    const s = scale(), pts = drawing.pts.concat(drawing.at ? [drawing.at] : []);
+    svg.innerHTML = (pts.length > 1 ? `<polyline points="${pts.map((p) => p.map((c) => c * s).join(",")).join(" ")}" ` +
+      'fill="rgba(10,132,255,.08)" stroke="#0a84ff" stroke-width="2" stroke-dasharray="6 4"/>' : "") +
+      drawing.pts.map((p, i) => `<circle cx="${p[0] * s}" cy="${p[1] * s}" r="${i === 0 ? 7 : 4}" fill="#fff" stroke="#0a84ff" stroke-width="2"/>`).join("");
+  }
+  function drawClick(ev) {
+    const [px, py] = deskPoint(ev), snap = (v) => (prefs.snap ? Math.round(v / 10) * 10 : Math.round(v));
+    const p = [clamp(snap(px), 0, projector.width), clamp(snap(py), 0, projector.height)], first = drawing.pts[0];
+    if (first && drawing.pts.length >= 3 && Math.hypot(p[0] - first[0], p[1] - first[1]) * scale() < 12) return finishDraw();
+    drawing.pts.push(p);
+    renderDraw();
+  }
+  function finishDraw() {
+    const pts = [];
+    for (const p of drawing.pts)  // a double-click adds the same corner twice
+      if (!pts.length || Math.hypot(p[0] - pts.at(-1)[0], p[1] - pts.at(-1)[1]) >= 6) pts.push(p);
+    if (pts.length < 3) return toast("A zone needs at least three corners.", true);
+    cancelDraw();
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const w = Math.max(Math.max(...xs) - Math.min(...xs), MIN_SIZE), h = Math.max(Math.max(...ys) - Math.min(...ys), MIN_SIZE);
+    const x = Math.min(Math.min(...xs), projector.width - w), y = Math.min(Math.min(...ys), projector.height - h);
+    const shape = pts.map(([px, py]) => [+clamp((px - x) / w, 0, 1).toFixed(4), +clamp((py - y) / h, 0, 1).toFixed(4)]);
+    pendingAdd = { type: "http_get", shape, box: { x, y, w, h } };
+    fillTypeSelect($("add-type"));
+    $("add-type").value = pendingAdd.type;
+    $("add-type-box").hidden = false;
+    const box = $("add-value");
+    delete box.dataset.type;
+    valueControl(box, pendingAdd.type, null, () => {});
+    $("add-form").hidden = false;
+    box.querySelector("select, input").focus();
+  }
+  $("add-type").onchange = () => {
+    pendingAdd.type = $("add-type").value;
+    const box = $("add-value");
+    delete box.dataset.type;
+    valueControl(box, pendingAdd.type, null, () => {});
+  };
+  function addDrawn(action, { shape, box }) {
+    const label = labelFor(action).slice(0, 40);
+    const z = { id: uniqueId(label), label, ...box, action, repeat: null, icon: null, shape };
+    change(() => { scene.zones.push(z); sel = [z.id]; });
+  }
+
+  async function startAdd(item, at) {
+    if (item.draw) return startDraw();
+    $("add-type-box").hidden = true;
+    if (item.widget) return addWidget(item.widget, at);
+    if (item.value !== undefined) {
+      return addElement(await checkAction(item.type, item.value), at);
+    }
+    pendingAdd = { type: item.type, at };
+    const box = $("add-value");
+    delete box.dataset.type;
+    valueControl(box, item.type, null, () => {});
+    $("add-form").hidden = false;
+    box.querySelector("select, input").focus();
+  }
+
+  async function finishAdd() {
+    if (!pendingAdd) return;
+    try {
+      const action = await checkAction(pendingAdd.type, currentValue($("add-value")));
+      const pending = pendingAdd;
+      pendingAdd = null;
+      $("add-form").hidden = true;
+      $("add-type-box").hidden = true;
+      if (pending.shape) addDrawn(action, pending);
+      else addElement(action, pending.at);
+    } catch (e) { toast(e.message, true); }
+  }
+  $("add-ok").onclick = finishAdd;
+  $("add-cancel").onclick = () => { pendingAdd = null; $("add-form").hidden = true; $("add-type-box").hidden = true; };
+  $("add-value").addEventListener("keydown", (ev) => { if (ev.key === "Enter") finishAdd(); });
+
+  const desk = $("desk");
+  desk.addEventListener("dragover", (ev) => { ev.preventDefault(); desk.classList.add("drop-target"); });
+  desk.addEventListener("dragleave", () => desk.classList.remove("drop-target"));
+  desk.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    desk.classList.remove("drop-target");
+    const item = paletteItems()[Number(ev.dataTransfer.getData("text/plain"))];
+    if (!item) return;
+    const r = desk.getBoundingClientRect(), s = scale();
+    startAdd(item, [(ev.clientX - r.left) / s, (ev.clientY - r.top) / s]);
+  });
+
+  $("add-media").onclick = async () => {
+    const preset = (await api("/api/scene/presets/media")).zones;
+    const fresh = preset.filter((p) => !byId(p.id));
+    if (!fresh.length) return toast("The media controls are already on this desk.");
+    change(() => { scene.zones.push(...fresh); sel = fresh.map((z) => z.id); });
+  };
+  $("show-live").onclick = () => {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "set_pattern", pattern: "live" }));
+    toast("Projector switched to live view.");
+  };
+
+  // ---------- editing the selection ----------
+
+  function duplicate(zs = selected()) {
+    if (!zs.length) return;
+    const copies = zs.map((z) => ({ ...JSON.parse(JSON.stringify(z)), id: uniqueId(z.id),
+      x: clamp(z.x + 30, 0, projector.width - z.w), y: clamp(z.y + 30, 0, projector.height - z.h) }));
+    change(() => { scene.zones.push(...copies); sel = copies.map((z) => z.id); });
+  }
+  function removeSelected() {
+    if (!sel.length) return;
+    change(() => { scene.zones = scene.zones.filter((z) => !sel.includes(z.id)); sel = []; });
+  }
+  function nudge(dx, dy) {
+    const zs = selected();
+    if (!zs.length) return;
+    change(() => zs.forEach((z) => {
+      z.x = clamp(z.x + dx, 0, projector.width - z.w);
+      z.y = clamp(z.y + dy, 0, projector.height - z.h);
+    }));
+  }
+  function resizeBy(f) {
+    change(() => selected().forEach((z) => setSize(z, z.w * f, z.h * f)));
+  }
+  // Buttons and the ball are always square; other widgets (clock, ticker, …) can be any shape.
+  const isSquare = (z) => (!z.widget && !z.shape) || z.widget === "ball";
+
+  function setSize(z, w, h) {
+    const cx = z.x + z.w / 2, cy = z.y + z.h / 2;
+    if (isSquare(z)) w = h = Math.min(w, h, projector.height);
+    z.w = clamp(Math.round(w / 10) * 10, MIN_SIZE, projector.width);
+    z.h = clamp(Math.round(h / 10) * 10, MIN_SIZE, projector.height);
+    z.x = clamp(Math.round((cx - z.w / 2) / 10) * 10, 0, projector.width - z.w);
+    z.y = clamp(Math.round((cy - z.h / 2) / 10) * 10, 0, projector.height - z.h);
+  }
+
+  // Align / distribute / same size / tidy row, on the selection (or everything for tidy).
+  function arrange(kind, zs = selected()) {
+    if (kind === "row") zs = zs.length > 1 ? zs : scene.zones.slice();
+    if (zs.length < 2) return;
+    const L = Math.min(...zs.map((z) => z.x)), R = Math.max(...zs.map((z) => z.x + z.w));
+    const T = Math.min(...zs.map((z) => z.y)), B = Math.max(...zs.map((z) => z.y + z.h));
+    change(() => {
+      if (kind === "left") zs.forEach((z) => (z.x = L));
+      if (kind === "right") zs.forEach((z) => (z.x = R - z.w));
+      if (kind === "hcenter") zs.forEach((z) => (z.x = Math.round((L + R) / 2 - z.w / 2)));
+      if (kind === "top") zs.forEach((z) => (z.y = T));
+      if (kind === "bottom") zs.forEach((z) => (z.y = B - z.h));
+      if (kind === "vcenter") zs.forEach((z) => (z.y = Math.round((T + B) / 2 - z.h / 2)));
+      if (kind === "same") zs.slice(1).forEach((z) => setSize(z, zs[0].w, zs[0].h));
+      if (kind === "dist-h" || kind === "dist-v") {
+        const h = kind === "dist-h", key = h ? "x" : "y", size = h ? "w" : "h";
+        const order = zs.slice().sort((a, b) => a[key] - b[key]);
+        const span = (h ? R - L : B - T) - order.reduce((n, z) => n + z[size], 0);
+        let pos = h ? L : T;
+        for (const z of order) { z[key] = Math.round(pos); pos += z[size] + span / (order.length - 1); }
+      }
+      if (kind === "row") {
+        const order = zs.slice().sort((a, b) => a.x - b.x || a.y - b.y);
+        let x = GAP, y = Math.round(T), rowH = 0;
+        for (const z of order) {
+          if (x + z.w > projector.width - GAP) { x = GAP; y += rowH + GAP; rowH = 0; }
+          z.x = x; z.y = clamp(y, 0, projector.height - z.h);
+          x += z.w + GAP; rowH = Math.max(rowH, z.h);
+        }
+      }
+      zs.forEach((z) => {
+        z.x = clamp(z.x, 0, projector.width - z.w);
+        z.y = clamp(z.y, 0, projector.height - z.h);
+      });
+    });
+  }
+  document.querySelectorAll("[data-align]").forEach((b) => (b.onclick = () => arrange(b.dataset.align)));
+
+  $("undo").onclick = undo;
+  $("redo").onclick = redo;
+  $("dup").onclick = $("m-dup").onclick = $("ed-dup").onclick = () => duplicate();
+  $("del").onclick = $("m-delete").onclick = $("ed-delete").onclick = removeSelected;
+  $("tidy").onclick = () => arrange("row", scene.zones.slice());
+  $("snap").onclick = () => { prefs.snap = !prefs.snap; savePrefs(); renderOverlays(); };
+  $("grid").onclick = () => { prefs.grid = !prefs.grid; savePrefs(); renderOverlays(); };
+  $("photo-btn").onclick = () => { prefs.photo = !prefs.photo; savePrefs(); renderOverlays(); };
+  document.querySelectorAll("button.size").forEach((b) =>
+    (b.onclick = () => change(() => selected().forEach((z) => setSize(z, +b.dataset.size, +b.dataset.size)))));
+
+  // Single-element fields.
+  const one = () => selected()[0];
+  let labelTimer = null;
+  $("ed-label").oninput = () => {
+    const z = one();
+    if (!z) return;
+    if (!labelTimer) remember();  // one undo step per burst of typing
+    clearTimeout(labelTimer);
+    labelTimer = setTimeout(() => (labelTimer = null), 800);
+    z.label = $("ed-label").value;
+    commit();
+  };
+  async function setEditorAction(type, value) {
+    const z = one();
+    let action;
+    try { action = await checkAction(type, value); }
+    catch (e) { toast(e.message, true); renderPanels(); return; }
+    change(() => {
+      if (!z.widget && (!z.label || z.label === labelFor(z.action))) z.label = labelFor(action).slice(0, 40);  // keep custom names
+      z.action = action;
+      if (action.type === "media" && z.repeat === null && REPEAT_DEFAULT[action.key]) z.repeat = REPEAT_DEFAULT[action.key];
+    });
+  }
+  function commitEditorAction(value) { setEditorAction($("ed-type").value, value); }
+  $("ed-type").onchange = () => {
+    const type = $("ed-type").value, box = $("ed-value");
+    valueControl(box, type, null, commitEditorAction);
+    if (actions[type].options) setEditorAction(type, currentValue(box));
+    else box.querySelector("input").focus();
+  };
+  $("ed-repeat").onchange = () => change(() => { one().repeat = $("ed-repeat").checked ? Number($("ed-repeat-s").value) || 0.35 : null; });
+  $("ed-repeat-s").onchange = () => {
+    const v = Number($("ed-repeat-s").value);
+    if (v >= 0.1 && v <= 5) change(() => { one().repeat = v; });
+  };
+  for (const k of ["x", "y", "w", "h"]) {
+    $("ed-" + k).onchange = () => {
+      const z = one(), v = Number($("ed-" + k).value);
+      if (!z || !Number.isFinite(v)) return renderPanels();
+      change(() => {
+        if ((k === "w" || k === "h") && isSquare(z)) {  // one size for both sides
+          z.w = z.h = clamp(v, MIN_SIZE, Math.min(projector.width - z.x, projector.height - z.y));
+          return;
+        }
+        if (k === "w") z.w = clamp(v, MIN_SIZE, projector.width - z.x);
+        if (k === "h") z.h = clamp(v, MIN_SIZE, projector.height - z.y);
+        if (k === "x") z.x = clamp(v, 0, projector.width - z.w);
+        if (k === "y") z.y = clamp(v, 0, projector.height - z.h);
+      });
+    };
+  }
+  // ---------- Airtouch: swipes seen by the computer's webcam ----------
+
+  // What each swipe does. Turning it on and picking the webcam live on the Airtouch page.
+  let air = null;
+
+  async function saveAir(patch) {
+    const bindings = { ...air.bindings, ...(patch.bindings || {}) };
+    try {
+      air = await api("/api/airtouch", { method: "PUT", body: { enabled: air.enabled, camera: air.camera, ...patch, bindings } });
+    } catch (e) {
+      toast(e.message, true);
+      air = await api("/api/airtouch");
+    }
+    renderAir();
+  }
+
+  function renderAirState() {
+    const st = $("air-state");
+    if (air.error) { st.textContent = air.error; st.className = "note bad"; return; }
+    st.className = "note";
+    const last = air.last ? ` Last swipe: ${air.gestures[air.last.gesture]}, ${new Date(air.last.time * 1000).toLocaleTimeString()}.` : "";
+    st.textContent = air.running ? `On, watching camera ${air.camera}.${last}` : "Airtouch is off.";
+  }
+
+  function renderAir() {
+    if (!air || !Object.keys(actions).length) return;
+    renderAirState();
+    const rows = $("air-rows");
+    rows.innerHTML = "";
+    for (const [gesture, name] of Object.entries(air.gestures)) {
+      const action = air.bindings[gesture] || null, row = document.createElement("div");
+      row.className = "field";
+      const type = document.createElement("select"), value = document.createElement("div");
+      type.add(new Option("Nothing", ""));
+      for (const [t, spec] of Object.entries(actions)) type.add(new Option(spec.label, t));
+      type.value = action ? action.type : "";
+      const commit = (v) => saveAir({ bindings: { [gesture]: { type: type.value, [actions[type.value].field]: v } } });
+      type.onchange = () => {
+        value.innerHTML = "";
+        delete value.dataset.type;
+        if (!type.value) return saveAir({ bindings: { [gesture]: null } });
+        const input = valueControl(value, type.value, null, commit);
+        if (actions[type.value].options) commit(input.value);  // a list has a first choice ready; typed values wait
+        else input.focus();
+      };
+      row.append(name + " ", type, value);
+      rows.append(row);
+      if (action) valueControl(value, action.type, action[actions[action.type].field], commit);
+    }
+  }
+
+  (async () => {
+    air = await api("/api/airtouch");
+    while (!Object.keys(actions).length) await new Promise((r) => setTimeout(r, 100));  // the action list arrives with the scene
+    renderAir();
+    setInterval(async () => { try { air = { ...(await api("/api/airtouch")) }; renderAirState(); } catch { /* server restarting */ } }, 2000);
+  })();
+
+  // ---------- Google Calendar ----------
+
+  let changingClient = false;
+
+  $("cal-copy-script").onclick = async () => {
+    try {
+      const text = await (await fetch("/static/calendar-script.gs")).text();
+      await navigator.clipboard.writeText(text);
+      toast("Script copied. Paste it into a new project at script.google.com.");
+    } catch (e) { toast("Couldn't copy: open /static/calendar-script.gs and copy it from there.", true); }
+  };
+  // The ticker's palette (calendar_feed.PALETTE), by Google Calendar's names.
+  const CAL_COLORS = { Radicchio: "#c05476", Tomato: "#da5234", Pumpkin: "#dd7835", Banana: "#e7ba51",
+    Sage: "#55b080", Peacock: "#4b99d2", Blueberry: "#6e72c3", Graphite: "#7c7c7c" };
+
+  function renderCalColors() {
+    const box = $("cal-colors");
+    if (!box.childElementCount) {
+      const add = (name, value) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.dataset.color = value || "";
+        b.dataset.tip = b.ariaLabel = name;
+        if (value) b.style.background = value; else b.className = "none";
+        b.onclick = async () => {
+          try {
+            calendar = await api("/api/calendar/color", { method: "PUT", body: { color: value } });
+            renderCalendar(); render();
+          } catch (e) { toast(e.message, true); }
+        };
+        box.append(b);
+      };
+      add("Default (light grey)", null);
+      for (const [name, value] of Object.entries(CAL_COLORS)) add(name, value);
+    }
+    for (const b of box.children) b.setAttribute("aria-pressed", String((b.dataset.color || null) === (calendar.color || null)));
+  }
+
+  function renderWeather() {
+    const st = $("wx-state");
+    if (!weather.configured) { st.textContent = "Not set up: type a town or city."; st.className = "note"; }
+    else if (weather.error) { st.textContent = `${weather.place}: ${weather.error}`; st.className = "note bad"; }
+    else if (!weather.current) { st.textContent = `${weather.place}: loading…`; st.className = "note"; }
+    else {
+      st.textContent = `${weather.place}: ${Math.round(weather.current.temp)} °C, ${weather.current.text.toLowerCase()}.`;
+      st.className = "note";
+    }
+    $("wx-clear").disabled = !weather.configured;
+  }
+  async function setWeatherPlace(place) {
+    try {
+      weather = await api("/api/weather", { method: "PUT", body: { place } });
+      if (place) $("wx-place").value = "";
+      renderWeather(); render();
+    } catch (e) { toast(e.message, true); }
+  }
+  $("wx-set").onclick = () => setWeatherPlace($("wx-place").value);
+  $("wx-place").addEventListener("keydown", (ev) => { if (ev.key === "Enter") setWeatherPlace($("wx-place").value); });
+  $("wx-clear").onclick = () => setWeatherPlace(null);
+
+  function renderCalendar() {
+    const st = $("cal-state");
+    const g = calendar.google || { configured: false, signed_in: false, account: null };
+    const where = calendar.source === "google" ? `Google${g.account ? ` (${g.account})` : ""}`
+      : calendar.source === "script" ? "your Apps Script" : calendar.address;
+    $("cal-color-note").textContent = calendar.source === "ical"
+      ? "The iCal address doesn't carry colours, so every event uses this one. For each event's own colour, use the Apps Script below."
+      : "For events without their own colour.";
+    if (!calendar.connected) {
+      st.className = "callout";
+      st.textContent = g.configured ? "Not signed in." : "Not connected.";
+    } else if (calendar.error) {
+      st.className = "callout bad";
+      st.textContent = `Connected to ${where}, but: ${calendar.error}`;
+    } else {
+      const today = (calendar.events || []).filter((e) => e.today).length;
+      st.className = "callout ok";
+      st.textContent = `Connected to ${where}. ${today} event${today === 1 ? "" : "s"} today` +
+        (calendar.source === "ical" ? "." : ", refreshed every minute.");
+    }
+    $("g-signed-in").hidden = !g.signed_in;
+    $("g-ready").hidden = g.signed_in || !g.configured || changingClient;
+    // Using the iCal address: keep the Google setup folded away until asked for.
+    const icalOnly = (calendar.source === "ical" || calendar.source === "script") && !g.configured && !changingClient;
+    $("g-setup").hidden = g.signed_in || (g.configured && !changingClient) || icalOnly;
+    $("g-show").hidden = !icalOnly;
+    $("cal-disconnect").hidden = !calendar.address;
+    renderCalColors();
+    if (calendar.address) $("cal-ical").open = true;
+  }
+
+  $("g-save").onclick = async () => {
+    const json = $("g-json").value.trim();
+    const body = json ? { json } : { client_id: $("g-id").value.trim(), client_secret: $("g-secret").value.trim() };
+    try {
+      calendar = await api("/api/google/client", { method: "PUT", body });
+      $("g-json").value = $("g-secret").value = "";
+      changingClient = false;
+      renderCalendar();
+      toast("Client saved. Now sign in with Google.");
+    } catch (e) { toast(e.message, true); }
+  };
+  $("g-change").onclick = $("g-show").onclick = () => { changingClient = true; renderCalendar(); };
+  $("g-sign-in").onclick = async () => {
+    // Open the tab now, while this still counts as a click, so it isn't blocked as a pop-up.
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
+    try {
+      const { url } = await api("/api/google/start", { method: "POST" });
+      if (tab) tab.location = url; else location.href = url;
+      toast("Finish signing in on the Google tab; this page updates by itself.");
+    } catch (e) { if (tab) tab.close(); toast(e.message, true); }
+  };
+  $("g-sign-out").onclick = async () => {
+    if (!confirm("Sign out of Google? ShadowDesk's access to your calendar is revoked.")) return;
+    calendar = await api("/api/google/sign-out", { method: "POST" });
+    renderCalendar(); render();
+  };
+  $("cal-connect").onclick = async () => {
+    const url = $("cal-url").value.trim();
+    if (!url) return toast("Paste the script's web app URL or the secret iCal address first.", true);
+    try {
+      calendar = await api("/api/calendar", { method: "PUT", body: { url } });
+      $("cal-url").value = "";
+      renderCalendar(); render();
+      toast(calendar.error ? calendar.error : "Calendar connected.", !!calendar.error);
+    } catch (e) { toast(e.message, true); }
+  };
+  $("cal-disconnect").onclick = async () => {
+    if (!confirm("Disconnect the calendar? Its address is removed from this computer.")) return;
+    calendar = await api("/api/calendar", { method: "PUT", body: { url: null } });
+    renderCalendar(); render();
+  };
+
+  $("ed-test").onclick = async () => {
+    try {
+      const r = await api(`/api/scene/test/${encodeURIComponent(sel[0])}`, { method: "POST" });
+      toast(r.ok ? `Pressed: ${r.result}` : r.result, !r.ok);
+    } catch (e) { toast(e.message, true); }
+  };
+
+  $("style-wii").onclick = () => change(() => { scene.style = "wii"; });
+  $("style-drawn").onclick = () => change(() => { scene.style = "drawn"; });
+  $("press-pinch").onclick =() => change(() => { scene.press = "pinch"; });
+  $("press-touch").onclick = () => change(() => { scene.press = "touch"; });
+  $("hold").oninput = () => {
+    if (!labelTimer) remember();
+    clearTimeout(labelTimer);
+    labelTimer = setTimeout(() => (labelTimer = null), 800);
+    scene.hold = Number($("hold").value);
+    commit();
+  };
+
+  // ---------- mouse on the desk: move, resize, select ----------
+
+  // Snap a moving rectangle to other elements' edges and centres and to the
+  // desk's edges and middle; then (if nothing caught) to the 10 px grid.
+  function snapRect(r, others, mode) {
+    const s = scale(), reach = 8 / s, guides = [];
+    const xs = [0, projector.width / 2, projector.width], ys = [0, projector.height / 2, projector.height];
+    for (const o of others) { xs.push(o.x, o.x + o.w / 2, o.x + o.w); ys.push(o.y, o.y + o.h / 2, o.y + o.h); }
+    const best = (points, lines) => {
+      let hit = null;
+      for (const [off, p] of points) for (const l of lines) {
+        const d = l - p;
+        if (Math.abs(d) <= reach && (!hit || Math.abs(d) < Math.abs(hit.d))) hit = { d, line: l };
+      }
+      return hit;
+    };
+    const px = mode === "resize" ? [[r.w, r.x + r.w]] : [[0, r.x], [r.w / 2, r.x + r.w / 2], [r.w, r.x + r.w]];
+    const py = mode === "resize" ? [[r.h, r.y + r.h]] : [[0, r.y], [r.h / 2, r.y + r.h / 2], [r.h, r.y + r.h]];
+    const hx = prefs.snap ? best(px, xs) : null, hy = prefs.snap ? best(py, ys) : null;
+    const grid = (v) => (prefs.snap ? Math.round(v / 10) * 10 : Math.round(v));
+    if (mode === "resize") {
+      r.w = hx ? r.w + hx.d : grid(r.x + r.w) - r.x;
+      r.h = hy ? r.h + hy.d : grid(r.y + r.h) - r.y;
+    } else {
+      r.x = hx ? r.x + hx.d : grid(r.x);
+      r.y = hy ? r.y + hy.d : grid(r.y);
+    }
+    if (hx) guides.push(["v", hx.line]);
+    if (hy) guides.push(["h", hy.line]);
+    return guides;
+  }
+
+  function showGuides(guides) {
+    desk.querySelectorAll(".guide").forEach((g) => g.remove());
+    const s = scale();
+    for (const [dir, at] of guides) {
+      const g = document.createElement("div");
+      g.className = "guide " + dir;
+      g.style[dir === "v" ? "left" : "top"] = at * s + "px";
+      desk.appendChild(g);
+    }
+  }
+
+  function showReadout(text, z) {
+    let r = $("readout");
+    if (!text) { r?.remove(); return; }
+    if (!r) { r = document.createElement("div"); r.id = "readout"; desk.appendChild(r); }
+    const s = scale();
+    r.textContent = text;
+    r.style.left = z.x * s + "px";
+    r.style.top = Math.max(0, z.y * s - 22) + "px";
+  }
+
+  let drag = null;
+  const deskPoint = (ev) => {
+    const r = desk.getBoundingClientRect(), s = scale();
+    return [(ev.clientX - r.left) / s, (ev.clientY - r.top) / s];
+  };
+
+  desk.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0) return;
+    if (drawing) { drawClick(ev); return; }
+    const el = ev.target.closest(".el");
+    const [px, py] = deskPoint(ev);
+    desk.setPointerCapture(ev.pointerId);
+    if (!el) {  // empty desk: start a selection box
+      if (!ev.shiftKey) sel = [];
+      drag = { kind: "box", x0: px, y0: py, base: sel.slice() };
+      render();
+      return;
+    }
+    const id = el.dataset.id;
+    if (ev.shiftKey) {
+      sel = sel.includes(id) ? sel.filter((s) => s !== id) : [...sel, id];
+      render();
+      return;
+    }
+    if (!sel.includes(id)) sel = [id];
+    else sel = [id, ...sel.filter((s) => s !== id)];  // the clicked one leads
+    const z = byId(id);
+    if (ev.target.classList.contains("resize")) {
+      drag = { kind: "resize", z, x0: px, y0: py, w0: z.w, h0: z.h, moved: false };
+    } else {
+      drag = { kind: "move", lead: z, x0: px, y0: py, starts: selected().map((s) => [s, s.x, s.y]), moved: false };
+    }
+    render();
+  });
+
+  desk.addEventListener("pointermove", (ev) => {
+    if (drawing) { drawing.at = deskPoint(ev); renderDraw(); return; }
+    if (!drag) return;
+    const [px, py] = deskPoint(ev);
+    if (drag.kind === "box") {
+      const x = Math.min(px, drag.x0), y = Math.min(py, drag.y0), w = Math.abs(px - drag.x0), h = Math.abs(py - drag.y0);
+      let m = $("marquee");
+      if (!m) { m = document.createElement("div"); m.id = "marquee"; desk.appendChild(m); }
+      const s = scale();
+      Object.assign(m.style, { left: x * s + "px", top: y * s + "px", width: w * s + "px", height: h * s + "px" });
+      const hit = scene.zones.filter((z) => z.x < x + w && z.x + z.w > x && z.y < y + h && z.y + z.h > y).map((z) => z.id);
+      sel = [...new Set([...drag.base, ...hit])];
+      desk.querySelectorAll(".el").forEach((e) => e.classList.toggle("selected", sel.includes(e.dataset.id)));
+      return;
+    }
+    if (!drag.moved) {
+      if (Math.hypot(px - drag.x0, py - drag.y0) * scale() < 3) return;  // a click, not a drag yet
+      remember();
+      drag.moved = true;
+    }
+    if (drag.kind === "resize") {
+      const z = drag.z;
+      const r = { x: z.x, y: z.y, w: drag.w0 + px - drag.x0, h: drag.h0 + py - drag.y0 };
+      const guides = snapRect(r, scene.zones.filter((o) => o !== z), "resize");
+      if (isSquare(z)) {
+        // Square: follow whichever side the pointer pulls further.
+        const side = clamp(Math.max(r.w, r.h), MIN_SIZE, Math.min(projector.width - z.x, projector.height - z.y));
+        z.w = z.h = side;
+        render(); showGuides([]); showReadout(`${Math.round(side)} × ${Math.round(side)}`, z);
+        return;
+      }
+      z.w = clamp(r.w, MIN_SIZE, projector.width - z.x);
+      z.h = clamp(r.h, MIN_SIZE, projector.height - z.y);
+      render(); showGuides(guides); showReadout(`${Math.round(z.w)} × ${Math.round(z.h)}`, z);
+      return;
+    }
+    // Move: snap the clicked element, move the others by the same amount.
+    const lead = drag.lead, [, lx, ly] = drag.starts.find(([s]) => s === lead);
+    const r = { x: lx + px - drag.x0, y: ly + py - drag.y0, w: lead.w, h: lead.h };
+    const moving = new Set(drag.starts.map(([s]) => s));
+    const guides = snapRect(r, scene.zones.filter((o) => !moving.has(o)), "move");
+    let dx = r.x - lx, dy = r.y - ly;
+    for (const [s, sx, sy] of drag.starts) {  // keep the whole group on the desk
+      dx = clamp(dx, -sx, projector.width - s.w - sx);
+      dy = clamp(dy, -sy, projector.height - s.h - sy);
+    }
+    for (const [s, sx, sy] of drag.starts) { s.x = sx + dx; s.y = sy + dy; }
+    render(); showGuides(guides); showReadout(`${Math.round(lead.x)}, ${Math.round(lead.y)}`, lead);
+  });
+
+  desk.addEventListener("pointerup", () => {
+    if (!drag) return;
+    $("marquee")?.remove();
+    showGuides([]); showReadout(null);
+    if (drag.kind === "box") render();
+    else if (drag.moved) commit();
+    drag = null;
+  });
+  desk.addEventListener("dblclick", (ev) => {
+    if (drawing) finishDraw();
+    else if (ev.target.closest(".el")) $("ed-label").focus();
+  });
+  window.addEventListener("resize", () => { render(); renderOverlays(); });
+
+  // ---------- keyboard ----------
+
+  document.addEventListener("keydown", (ev) => {
+    if (typing(ev.target)) return;
+    const ctrl = ev.ctrlKey || ev.metaKey, k = ev.key.toLowerCase();
+    const step = ev.shiftKey ? 1 : 10;
+    const handled = () => ev.preventDefault();
+    if (drawing) {  // while drawing a zone the keys belong to the drawing
+      if (k === "enter") { handled(); finishDraw(); }
+      else if (k === "escape") cancelDraw();
+      else if (k === "backspace" || k === "delete") { handled(); drawing.pts.pop(); renderDraw(); }
+      return;
+    }
+    if (ctrl && k === "z" && !ev.shiftKey) { handled(); undo(); }
+    else if (ctrl && (k === "y" || (k === "z" && ev.shiftKey))) { handled(); redo(); }
+    else if (ctrl && k === "d") { handled(); duplicate(); }
+    else if (ctrl && k === "a") { handled(); sel = scene.zones.map((z) => z.id); render(); }
+    else if (ctrl && k === "c") { clipboard = JSON.parse(JSON.stringify(selected())); if (clipboard.length) toast(`Copied ${clipboard.length}`); }
+    else if (ctrl && k === "v") { handled(); duplicate(clipboard); }
+    else if (k === "delete" || k === "backspace") { handled(); removeSelected(); }
+    else if (k === "escape") { sel = []; pendingAdd = null; $("add-form").hidden = true; render(); }
+    else if (k === "arrowleft") { handled(); nudge(-step, 0); }
+    else if (k === "arrowright") { handled(); nudge(step, 0); }
+    else if (k === "arrowup") { handled(); nudge(0, -step); }
+    else if (k === "arrowdown") { handled(); nudge(0, step); }
+    else if (k === "[") resizeBy(0.9);
+    else if (k === "]") resizeBy(1.1);
+  });
+
+  // ---------- scenes ----------
+
+  const squaredScenes = new Set();
+
+  function loadScene(r) {
+    actions = r.actions;
+    widgetOptions = r.widget_options || {};
+    if (r.name !== sceneName) { history = []; future = []; sel = []; }
+    scene = { hold: r.hold, press: r.press || "pinch", style: r.style || "wii", zones: r.zones };
+    sceneName = r.name;
+    sceneNames = r.scenes;
+    sel = sel.filter(byId);
+    const s = $("scene-select");
+    s.innerHTML = "";
+    for (const n of sceneNames) {
+      const o = document.createElement("option");
+      o.value = n; o.textContent = n;
+      s.appendChild(o);
+    }
+    s.value = sceneName;
+    $("save-state").textContent = `${sceneName} · ${scene.zones.length ? "saved" : "empty"}`;
+    $("save-state").className = "pill";
+    // Square up old rectangular buttons once per scene per visit, so undoing it sticks.
+    const uneven = squaredScenes.has(sceneName) ? [] : scene.zones.filter((z) => isSquare(z) && z.w !== z.h);
+    squaredScenes.add(sceneName);
+    if (uneven.length) {
+      remember();
+      uneven.forEach((z) => setSize(z, z.w, z.h));
+      setTimeout(() => toast(`Made ${uneven.length} button${uneven.length === 1 ? "" : "s"} square (Ctrl+Z to undo).`), 0);
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(save, 300);
+    }
+    delete $("ed-value").dataset.type;  // "Switch scene" choices follow the scene list
+    renderPalette();
+    render();
+  }
+
+  async function sceneCall(path, options) {
+    clearTimeout(saveTimer); saveTimer = null;
+    try { loadScene(await api(path, options)); } catch (e) { toast(e.message, true); loadScene(await api("/api/scene")); }
+  }
+  $("scene-select").onchange = () => sceneCall("/api/scenes/activate", { method: "POST", body: { name: $("scene-select").value } });
+  async function newScene(copy) {
+    const name = prompt(copy ? `Name for a copy of "${sceneName}":` : "Name for the new scene:");
+    if (name) await sceneCall("/api/scenes", { method: "POST", body: { name, copy_current: copy } });
+  }
+  $("scene-new").onclick = () => newScene(false);
+  $("scene-copy").onclick = () => newScene(true);
+  $("scene-delete").onclick = async () => {
+    const other = sceneNames.find((n) => n !== sceneName);
+    if (!other) return toast("This is the only scene; make another one first.", true);
+    if (!confirm(`Delete the scene "${sceneName}" and its elements? ShadowDesk switches to "${other}".`)) return;
+    const doomed = sceneName;
+    await sceneCall("/api/scenes/activate", { method: "POST", body: { name: other } });
+    await sceneCall(`/api/scenes/${encodeURIComponent(doomed)}`, { method: "DELETE" });
+  };
+
+  // ---------- live view ----------
+
+  function showPointer(msg) {
+    let p = $("ptr-" + msg.source);
+    if (!p) { p = document.createElement("div"); p.id = "ptr-" + msg.source; desk.appendChild(p); }
+    p.className = `ptr ${msg.source}${msg.pressed ? " pressed" : ""}`;
+    p.hidden = !msg.visible;
+    if (!msg.visible) return;
+    const s = scale();
+    p.style.left = msg.x * s + "px";
+    p.style.top = msg.y * s + "px";
+  }
+
+  function connect() {
+    ws = new WebSocket(`ws://${location.host}/ws?role=setup`);
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "hello") {
+        projector = msg.projector;
+        desk.style.aspectRatio = `${projector.width} / ${projector.height}`;
+        render(); renderOverlays();
+      } else if (msg.type === "scene") {
+        // Switched or changed elsewhere (the desk, another window): follow it,
+        // unless an edit made here is still being saved.
+        if (msg.name !== sceneName || (!saveTimer && !drag)) api("/api/scene").then(loadScene);
+      } else if (msg.type === "calendar") {
+        calendar = msg; renderCalendar(); render();
+      } else if (msg.type === "now_playing") {
+        playing = msg.playing; render();
+      } else if (msg.type === "weather") {
+        weather = msg; renderWeather(); render();
+      } else if (msg.type === "zone_move") {
+        const z = byId(msg.id);  // moved on the desk by a pinch
+        if (z) { z.x = msg.x; z.y = msg.y; if (!drag) render(); }
+      } else if (msg.type === "pointer") {
+        showPointer(msg);
+      } else if (msg.type === "zone") {
+        const el = $("el-" + msg.id);
+        if (!el) return;
+        if (msg.state === "enter") el.classList.add(msg.hold ? "touch" : "hover");
+        if (msg.state === "leave") el.classList.remove("touch", "hover");
+        if (msg.state === "grab") el.classList.add("grabbed");
+        if (msg.state === "drop") el.classList.remove("grabbed");
+        if (msg.state === "fired") {
+          el.classList.remove("fired"); void el.offsetWidth; el.classList.add("fired");
+          const z = byId(msg.id);
+          log.unshift({ id: msg.id, label: z?.label, result: msg.result, ok: msg.ok, time: Date.now() / 1000 });
+          renderLog();
+        }
+      } else if (msg.type === "error") {
+        toast(msg.error, true);
+      }
+    };
+    ws.onclose = () => setTimeout(connect, 1000);
+  }
+
+  (async () => {
+    const r = await api("/api/scene");
+    actions = r.actions;
+    log = r.fired;
+    $("dry").hidden = !r.dry_run;
+    fillTypeSelect($("ed-type"));
+    loadScene(r);
+    calendar = await api("/api/calendar");
+    renderCalendar();
+    weather = await api("/api/weather");
+    renderWeather();
+    renderOverlays();
+    renderLog();
+    connect();
+  })();
+</script>
+</body>
+</html>

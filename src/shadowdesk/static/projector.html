@@ -1,0 +1,1597 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ShadowDesk Projector</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #fff; /* lit desk: a black pixel can't show a shadow */
+    cursor: none;
+    font-family: system-ui, sans-serif;
+  }
+  #pattern {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .cursor {
+    position: absolute;
+    width: 28px;
+    height: 28px;
+    margin: -14px 0 0 -14px;
+    border: 3px solid #e0402a;
+    border-radius: 50%;
+    pointer-events: none;
+    display: none;
+    z-index: 11;
+  }
+  /* Shadow-driven cursors are drawn light, so the camera doesn't read them as
+     shadow and chase them. Pressed (pinched) fills them in, still light. */
+  .cursor.shadow { border-color: #8fd3ff; }
+  .cursor.shadow::after { background: #8fd3ff; }
+  .cursor.shadow2 { border-color: #b8f0c0; }
+  .cursor.shadow2::after { background: #b8f0c0; }
+  .cursor.pressed { background: rgba(255, 236, 140, 0.9); transform: scale(0.85); }
+  .cursor.pressed.sim { background: rgba(224, 64, 42, 0.35); }
+  /* Desk elements. Light, so a shadow shows on them. Every state change only
+     makes them brighter (grey to white), never darker: a darker change would
+     look like shadow to the camera. */
+  #elements { position: absolute; inset: 0; pointer-events: none; }
+  /* Liquid glass: near-white, translucent-looking tiles with a bright rim and a
+     soft inner glow. They keep almost all the projector's light, so a shadow on
+     an element is as deep as a shadow on bare desk, and nothing on them reads as
+     shadow. Text and icons are thin and light slate for the same reason: the
+     detector drops strokes thinner than a finger. */
+  .el {
+    position: absolute; box-sizing: border-box; overflow: hidden;
+    background: linear-gradient(150deg, #ffffff 0%, #f3f6f9 55%, #ebf0f5 100%);
+    border: 1.5px solid #ffffff;
+    box-shadow: inset 0 2px 2px rgba(255, 255, 255, .95), inset 0 -12px 22px rgba(205, 214, 226, .45),
+                0 10px 26px rgba(185, 195, 210, .28);
+    display: flex; align-items: center; justify-content: center;
+    color: #8592a3;
+    font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  }
+  .el .fill { position: absolute; inset: 0; background: #fff; transform-origin: left; transform: scaleX(0); z-index: 0; }
+  .el.touch .fill { transform: scaleX(1); transition: transform var(--hold, 0.25s) linear; }
+  .el.fired { animation: flash 0.4s ease-out; }
+  .el.hover { background: #ffffff; }
+  /* The move grip: a lighter corner with a few dots. While an element is being
+     dragged it shows no icon: dark marks moving under the hand could look like
+     shadow. Kept in step with GRIP_* in zones.py. */
+  .el .grip {
+    position: absolute; left: 0; top: 0; z-index: 2; background: rgba(255, 255, 255, .7);
+    border-bottom-right-radius: 35%;
+    display: grid; grid-template-columns: repeat(2, 5px); gap: 5px; place-content: center;
+  }
+  .el .grip i { width: 5px; height: 5px; border-radius: 50%; background: #b9c3cf; }
+  .el.dragging > *:not(.fill) { visibility: hidden; }
+  .el svg { stroke-width: 1.5; }
+  /* Widgets */
+  .w { position: relative; z-index: 1; width: 100%; height: 100%; box-sizing: border-box; overflow: hidden;
+       display: flex; align-items: center; justify-content: center; font-weight: 200; line-height: 1.05; }
+  .w-clock { flex-direction: column; letter-spacing: .02em; }
+  .w-clock .date { font-weight: 300; opacity: .9; }
+  .w-ticker { justify-content: flex-start; white-space: nowrap; font-weight: 400; }
+  .w-ticker .track { display: inline-flex; align-items: center; animation: tick var(--secs, 30s) linear infinite; }
+  .w-ticker .track > span { margin-right: 2.2em; display: inline-flex; flex-direction: column; justify-content: center; }
+  /* each event gets a bar on its left, in its own colour */
+  .w-ticker .track > span.ev { border-left: .12em solid currentColor; padding-left: .45em; }
+  .w-ticker .track .done { opacity: .6; }
+  .w-ticker .track b { font-weight: 600; }
+  .w-ticker .track .loc { font-size: .72em; opacity: .9; margin-top: .1em; }
+  .w-ticker.paused .track { animation-play-state: paused; }
+  /* the event under the pointer: lifted, bolder, on a pale wash of its own colour; the others fade
+     towards white (lighter, never darker, so nothing reads as shadow) */
+  .w-ticker .track > span.ev {
+    border-radius: .2em; transform-origin: left center;
+    transition: transform .22s cubic-bezier(.2, .9, .3, 1.3), opacity .22s, background .22s, box-shadow .22s;
+  }
+  .w-ticker.has-focus .track > span.ev:not(.focus) { opacity: .4; }
+  .w-ticker .track > span.ev.focus {
+    transform: scale(1.1); opacity: 1;
+    background: color-mix(in srgb, currentColor 10%, #fff);
+    box-shadow: 0 0 0 .2em color-mix(in srgb, currentColor 10%, #fff);
+  }
+  .w-ticker .track > span.ev.focus b { font-weight: 700; }
+  .w-ticker .track > span.ev.focus .loc { opacity: 1; }
+  @keyframes tick { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+  .w-np { justify-content: flex-start; gap: 4%; padding: 0 6%; }
+  .w-np svg { flex: none; }
+  .w-np .txt { min-width: 0; flex: 1; }
+  /* The cover comes already faded towards white by the server (media.wash_art), so
+     even a black cover can't read as shadow. */
+  .w-np .art { flex: none; margin-left: auto; aspect-ratio: 1; object-fit: cover; border-radius: 14%; }
+  .w-np .title, .w-np .artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
+  /* a title or artist too long for its box scrolls round, pausing a moment at the start (like the ticker) */
+  .w-np .mq { display: inline-flex; animation: np-scroll var(--secs, 12s) linear infinite; }
+  .w-np .mq > span { margin-right: 2.2em; }
+  @keyframes np-scroll { 0%, 15% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+  .w-np .artist { font-weight: 300; opacity: .9; }
+  /* how far into the song: elapsed, a thin bar, length (light, so it can't read as shadow) */
+  .w-np .prog { display: flex; align-items: center; gap: .6em; margin-top: .45em; font-weight: 400;
+                font-variant-numeric: tabular-nums; opacity: .9; }
+  .w-np .bar { flex: 1; height: .32em; border-radius: 1em; background: color-mix(in srgb, currentColor 22%, transparent);
+               overflow: hidden; }
+  .w-np .bar i { display: block; height: 100%; width: 0; border-radius: inherit; background: currentColor; }
+  /* the speakers' volume: a small upright meter with the speaker under it */
+  .w-np .vol { flex: none; display: flex; flex-direction: column; align-items: center; gap: .25em; }
+  .w-np .vol .meter { width: .42em; border-radius: 1em; display: flex; align-items: flex-end; overflow: hidden;
+                      background: color-mix(in srgb, currentColor 22%, transparent); }
+  .w-np .vol .meter i { display: block; width: 100%; background: currentColor; border-radius: inherit; }
+  .w-np .vol.muted .meter i { opacity: .35; }
+  /* Weather, laid out by the element's shape like a phone widget: small (square),
+     medium (wide: adds the next hours), large (tall: adds the next days). */
+  .w-wx { flex-direction: column; align-items: stretch; justify-content: flex-start; padding: 7% 8%; gap: 0; }
+  /* the place's name starts clear of the move grip in the corner */
+  .w-wx .place { margin-left: calc(var(--grip, 0px) * .75); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .w-wx .now { display: flex; align-items: flex-start; justify-content: space-between; gap: 6%; }
+  .w-wx .temp { font-weight: 200; line-height: 1; font-variant-numeric: tabular-nums; }
+  .w-wx .cond { display: flex; flex-direction: column; align-items: flex-end; text-align: right; font-weight: 300; }
+  .w-wx .cond.left { align-items: flex-start; text-align: left; margin-top: auto; }
+  .w-wx svg { position: static; width: auto; height: auto; flex: none; }
+  .w-wx .hours { display: flex; justify-content: space-between; margin-top: auto; text-align: center; font-weight: 300; }
+  .w-wx .hours > div { display: flex; flex-direction: column; align-items: center; gap: .3em; }
+  .w-wx .days { display: grid; grid-template-columns: 3.2em auto 2.4em 1fr 2.4em; align-items: center;
+                column-gap: .7em; row-gap: .45em; margin-top: .9em; padding-top: .8em; font-weight: 300;
+                border-top: 1px solid color-mix(in srgb, currentColor 25%, transparent); font-variant-numeric: tabular-nums; }
+  .w-wx .days .lo { opacity: .75; text-align: right; }
+  .w-wx .range { height: .28em; border-radius: 1em; position: relative;
+                 background: color-mix(in srgb, currentColor 18%, transparent); }
+  .w-wx .range i { position: absolute; top: 0; bottom: 0; border-radius: inherit; background: currentColor; opacity: .7; }
+  /* The glass ball. Everything stays near-white: the darkest part of the ball and
+     of the soft spot it leaves on the desk is well above the shadow threshold, so
+     the camera never mistakes it for a hand. */
+  /* above every tile (their text and grips have z-index 1 and 2); the pointer cursors stay above it */
+  #balls { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 10; }
+  #balls .ball { position: absolute; left: 0; top: 0; border-radius: 50%; will-change: transform; }
+  #balls .ball {
+    background:
+      radial-gradient(circle at 33% 28%, #fff 0 9%, rgba(255, 255, 255, 0) 26%),
+      radial-gradient(circle at 50% 50%, var(--g1) 0%, var(--g2) 68%, var(--g3) 100%);
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .85), inset -.12em -.18em .4em rgba(255, 255, 255, .8);
+    overflow: hidden;
+  }
+  /* light bent through the glass: turns as the ball rolls */
+  #balls .ball i { position: absolute; inset: 0; border-radius: 50%;
+                    background: radial-gradient(ellipse 55% 30% at 62% 76%, rgba(255, 255, 255, .95), rgba(255, 255, 255, 0) 70%),
+                                conic-gradient(from 0deg, rgba(255,255,255,0), rgba(255,255,255,.35), rgba(255,255,255,0) 30%,
+                                               rgba(255,255,255,.25) 60%, rgba(255,255,255,0) 75%); }
+  /* the default: flat #000000, no highlights, no shadow */
+  #balls .ball.black { background: #000; box-shadow: none; }
+  #balls .ball.black i { display: none; }
+  @keyframes flash { from { background: #fff; } }
+  .el svg {
+    position: relative;
+    z-index: 1;
+    width: 48%;
+    height: 48%;
+    pointer-events: none;
+  }
+  .cursor::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 6px;
+    height: 6px;
+    margin: -3px 0 0 -3px;
+    background: #e0402a;
+    border-radius: 50%;
+  }
+  #status {
+    position: absolute;
+    left: 12px;
+    bottom: 10px;
+    font-size: 13px;
+    color: #666;
+  }
+  #status.down { color: #c00; }
+
+  /* ---- motion ----
+     Light only: every animation here adds light or moves it. Nothing gets darker
+     than the desk, because a darker patch would read as shadow to the camera. */
+  .el { transition: background .25s, box-shadow .3s, transform .3s cubic-bezier(.2, .9, .3, 1.3); }
+  /* a tile pops in once, staggered, the first time it appears (not on every redraw) */
+  .el.enter { animation: el-in .6s cubic-bezier(.2, .9, .3, 1.25) backwards; animation-delay: calc(var(--i, 0) * 80ms); }
+  @keyframes el-in { from { opacity: 0; transform: translateY(18px) scale(.9); } }
+  /* a slow band of white light drifts across each glass tile, one after another */
+  .el::before {
+    content: ""; position: absolute; z-index: 0; top: -20%; bottom: -20%; left: -60%; width: 50%;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, .95), rgba(255, 255, 255, 0));
+    transform: skewX(-20deg); pointer-events: none;
+    animation: sheen 9s ease-in-out infinite; animation-delay: calc(var(--i, 0) * 1.4s);
+  }
+  @keyframes sheen { 0%, 62% { transform: translateX(0) skewX(-20deg); } 100% { transform: translateX(520%) skewX(-20deg); } }
+  /* a hand resting on a tile lifts it and lights a pale blue halo around it */
+  .el.hover, .el.touch {
+    transform: scale(1.025);
+    box-shadow: inset 0 2px 2px rgba(255, 255, 255, .95), inset 0 -12px 22px rgba(205, 214, 226, .45),
+                0 14px 36px rgba(150, 205, 250, .38);
+  }
+  /* the cursors breathe, with a pale halo in their own colour */
+  .cursor { --glow: rgba(224, 64, 42, .3); animation: cursor-pulse 1.8s ease-in-out infinite; }
+  .cursor.shadow { --glow: rgba(143, 211, 255, .65); }
+  .cursor.shadow2 { --glow: rgba(184, 240, 192, .7); }
+  @keyframes cursor-pulse {
+    0%, 100% { box-shadow: 0 0 8px 2px var(--glow); }
+    50% { box-shadow: 0 0 20px 7px var(--glow); }
+  }
+  /* volume bars: their own widget. They dance while something plays, up to the system volume,
+     and rest low when it is paused, stopped or muted. */
+  .w-bars { padding: 9% 10% 11%; }
+  .w-bars .bars { width: 100%; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+  .w-bars .bars i {
+    flex: 1; min-width: 0; height: 100%; border-radius: 1em; background: currentColor; opacity: .85;
+    transform-origin: bottom; animation: eq-bar var(--d, .9s) ease-in-out var(--o, 0s) infinite alternate;
+  }
+  .w-bars .bars.rest i { animation: none; transform: scaleY(.12); }
+  @keyframes eq-bar { from { transform: scaleY(.12); } to { transform: scaleY(var(--peak, 1)); } }
+  /* Son: a glowing light blue ring (drawn on the canvas, see ringDraw) and one line of text */
+  .w-son { gap: 3%; padding: 4% 6%; }
+  .w-son canvas.ring { flex: none; display: block; }
+  .w-son .say { min-width: 0; flex: 1; text-align: center; line-height: 1.25; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+    transition: opacity .15s ease, transform .15s ease; }
+  .w-son .say.swap { opacity: 0; transform: translateY(4px); }
+  /* Drawn zones: only an outline, in light colours (never darker than bare desk), no tile. */
+  .el.poly { background: none; border: 0; box-shadow: none; overflow: visible; transform: none; animation: none; }
+  .el.poly::before { display: none; }
+  .el.poly svg.zone { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .el.poly svg.zone polygon { fill: rgba(236, 246, 255, .55); stroke: #c5dcf0; stroke-width: 3; stroke-dasharray: 10 8;
+    stroke-linejoin: round; transition: fill .25s, stroke .25s; }
+  .el.poly.hover svg.zone polygon, .el.poly.touch svg.zone polygon { fill: rgba(205, 231, 252, .85); stroke: #9fcaf0; stroke-dasharray: none; }
+  .el.poly.fired svg.zone polygon { animation: zone-flash .5s ease-out; }
+  @keyframes zone-flash { from { fill: #fff; stroke: #fff; } }
+  .el.poly .zlabel { position: relative; z-index: 1; font-weight: 400; color: #8592a3; text-align: center; padding: 0 8%; }
+  /* timer/stopwatch: a ring that tracks progress toward each X-minute chime */
+  .w-timer { position: relative; }
+  .w-timer svg { position: absolute; inset: 0; margin: auto; overflow: visible; }
+  .w-timer .t { position: relative; text-align: center; font-weight: 300; font-variant-numeric: tabular-nums; }
+  .w-timer .s { display: block; font-size: .3em; font-weight: 400; opacity: .8; margin-top: .15em; }
+  .w-timer.flashing circle.go { filter: drop-shadow(0 0 10px #8fd3ff); stroke: #ffffff !important; stroke-width: 7px !important; }
+  .w-timer .sw-reset { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); font-size: 11px; padding: 2px 10px; border-radius: 99px; background: rgba(255,255,255,0.9); border: 1px solid #cfdbe8; color: #435368; cursor: pointer; font-weight: 500; z-index: 2; }
+  .w-timer .sw-reset:hover { background: #ffffff; color: #1e293b; border-color: #8fd3ff; }
+  .w-volume { position: relative; }
+  .w-volume .trk { position: absolute; top: 50%; transform: translateY(-50%); border-radius: 99px; background: #e4eaf1; }
+  .w-volume .trk .lv { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; background: #bfe3fb; }
+  .w-volume .trk .knob { position: absolute; top: 50%; transform: translate(-50%, -50%); border-radius: 50%; background: #fff;
+    box-shadow: 0 3px 10px rgba(150, 165, 185, .55), inset 0 0 0 1.5px #dfe7ef; }
+  .w-volume .ico { position: absolute; top: 50%; transform: translateY(-50%); }
+  /* Flip clock: three cards stacked (hours, minutes, seconds) straight on the desk, no tile.
+     Each card is two still halves and two flaps: the old top half falls away, then the new
+     bottom half lands. --c is the card's side. Light cards only, like everything else here. */
+  .el[data-widget="flip_clock"] { background: none; border: 0; box-shadow: none; overflow: visible; }
+  .el[data-widget="flip_clock"]::before, .el[data-widget="flip_clock"] .fill { display: none; }
+  .el[data-widget="flip_clock"].fired { animation: none; }
+  .w-flip { flex-direction: column; gap: calc(var(--c) * .1); overflow: visible; font-weight: 300; font-variant-numeric: tabular-nums; }
+  .w-flip .fc { position: relative; flex: none; width: var(--c); height: var(--c); font-size: calc(var(--c) * .62);
+    border-radius: calc(var(--c) * .14); perspective: calc(var(--c) * 4); box-shadow: 0 8px 22px rgba(185, 195, 210, .4); }
+  .w-flip .fc b { position: absolute; left: 0; right: 0; height: 50%; box-sizing: border-box; overflow: hidden;
+    font-weight: inherit; backface-visibility: hidden; }
+  .w-flip .fc .u { top: 0; border-radius: calc(var(--c) * .14) calc(var(--c) * .14) 0 0;
+    background: linear-gradient(#ffffff, #f3f6f9); border-bottom: 1.5px solid #dfe6ee; }
+  .w-flip .fc .d { bottom: 0; border-radius: 0 0 calc(var(--c) * .14) calc(var(--c) * .14);
+    background: linear-gradient(#f6f8fb, #ebf0f5); }
+  .w-flip .fc span { display: block; height: var(--c); line-height: var(--c); text-align: center; }
+  .w-flip .fc .d span { margin-top: calc(var(--c) / -2); }
+  /* The flap is one leaf hinged on the middle line, as in a real flip clock: the old top half is
+     printed on its front and the new bottom half on its back. It swings all the way over, picking
+     up speed as it falls, and settles with a small bounce. At rest it lies on the bottom half. */
+  .w-flip .fc .flap { position: absolute; left: 0; right: 0; top: 0; height: 50%; transform-origin: bottom;
+    transform-style: preserve-3d; transform: rotateX(-180deg); }
+  .w-flip .fc .flap b { top: 0; bottom: auto; height: 100%; }
+  .w-flip .fc .flap .d { transform: rotateX(180deg); }
+  /* the leaf dims a little as it tips away from the light, and the new face brightens as it lands */
+  .w-flip .fc .flap b::after { content: ""; position: absolute; inset: 0; background: #cfd8e3; opacity: 0; }
+  .w-flip .fc.flip .flap { animation: flip-fall .6s both; }
+  .w-flip .fc.flip .flap .u::after { animation: flip-dim .6s both; }
+  .w-flip .fc.flip .flap .d::after { animation: flip-lit .6s both; }
+  @keyframes flip-fall {
+    0% { transform: rotateX(0); animation-timing-function: cubic-bezier(.5, 0, .9, .55); }
+    76% { transform: rotateX(-180deg); animation-timing-function: ease-out; }
+    88% { transform: rotateX(-166deg); animation-timing-function: ease-in; }
+    100% { transform: rotateX(-180deg); }
+  }
+  @keyframes flip-dim { 0% { opacity: 0; } 50%, 100% { opacity: .55; } }
+  @keyframes flip-lit { 0%, 50% { opacity: .55; } 76%, 100% { opacity: 0; } }
+  /* the two hinge pins at the ends of the middle line */
+  .w-flip .fc::before, .w-flip .fc::after { content: ""; position: absolute; z-index: 1; top: 50%; width: 3.5%; height: 9%;
+    transform: translateY(-50%); background: #dde4ec; }
+  .w-flip .fc::before { left: 0; border-radius: 0 99px 99px 0; }
+  .w-flip .fc::after { right: 0; border-radius: 99px 0 0 99px; }
+  @media (prefers-reduced-motion: reduce) {
+    .w-flip .fc .flap, .w-flip .fc .flap b::after { animation: none !important; }
+  }
+  /* ---- the Drawn style ----
+     A scene can ask for this look instead of the glass tiles above (the "Wii" style): thin ink
+     outlines and handwriting on bare white, as if drawn on the desk with a pen, with one green
+     accent. The ink is dark, but every stroke is thinner than a finger, which the detector drops;
+     anything wide (fills, bars, levels) stays white or pale green.
+     The outline is the tile's ::before (the sheen in the Wii style), so only the frame wobbles
+     (#ink-wobble) and the text stays crisp. */
+  body.drawn .el {
+    background: none; border: 0; box-shadow: none; overflow: visible; color: #1c1c1c;
+    font-family: "Ink Free", "Segoe Print", "Comic Sans MS", cursive;
+  }
+  body.drawn .w { font-weight: 400; }
+  body.drawn .el svg { stroke-width: 1.8; }
+  /* button icons are outlines only: a filled shape would be a dark patch as wide as a finger */
+  body.drawn .el > svg *, body.drawn .w-np svg * { fill: none !important; stroke: currentColor !important; }
+  body.drawn .w-timer .s { font-size: .22em; }  /* the handwriting runs wider */
+  body.drawn .el::before {
+    inset: 0; width: auto; transform: none; animation: none; box-sizing: border-box;
+    background: #fff; border: 2.5px solid #1c1c1c; border-radius: 14px 9px 16px 10px / 10px 15px 9px 14px;
+    filter: url(#ink-wobble); transition: border-color .2s;
+  }
+  body.drawn .el.poly::before, body.drawn .el[data-widget="flip_clock"]::before { display: none; }
+  /* a hand on it: the frame turns green and the tile tips a little, like a nudged card */
+  body.drawn .el.hover, body.drawn .el.touch { background: none; box-shadow: none; transform: rotate(-1.2deg) scale(1.03); }
+  body.drawn .el.hover::before, body.drawn .el.touch::before { border-color: #6fb23a; }
+  body.drawn .el.fired { animation: none; }
+  body.drawn .el.fired::before { animation: ink-fired .5s ease-out; }
+  @keyframes ink-fired { from { background: #d9efc4; } }
+  body.drawn .el .fill { inset: 5px; border-radius: 9px; background: #dff0cf; }
+  body.drawn .el .grip { background: none; }
+  body.drawn .el .grip i { background: #1c1c1c; }
+  body.drawn .el.poly svg.zone { filter: url(#ink-wobble); }
+  body.drawn .el.poly svg.zone polygon { fill: none; stroke: #1c1c1c; stroke-width: 2.5; stroke-dasharray: none; }
+  body.drawn .el.poly.hover svg.zone polygon, body.drawn .el.poly.touch svg.zone polygon { fill: #eef7e4; stroke: #6fb23a; }
+  body.drawn .el.poly .zlabel { color: #1c1c1c; }
+  body.drawn .w-timer svg { filter: url(#ink-wobble); }
+  body.drawn .w-timer circle { stroke: #1c1c1c !important; stroke-width: 1.5px !important; filter: none !important; }
+  body.drawn .w-timer circle.go { stroke: #6fb23a !important; stroke-width: 5px !important; }
+  body.drawn .w-timer .sw-reset { background: #fff; border: 1.5px solid #1c1c1c; color: #1c1c1c; font-family: inherit; }
+  body.drawn .w-volume .trk { background: #fff; border: 2px solid #1c1c1c; box-sizing: border-box; }
+  body.drawn .w-volume .trk .lv { background: #a9d67f; }
+  body.drawn .w-volume .trk .knob { box-shadow: none; border: 2.5px solid #1c1c1c; box-sizing: border-box; }
+  body.drawn .w-bars .bars i { background: #cfe8b5; border: 2px solid #1c1c1c; box-sizing: border-box; opacity: 1; }
+  body.drawn .w-np .art { border: 2px solid #1c1c1c; box-sizing: border-box; }
+  body.drawn .w-flip .fc { box-shadow: none; }
+  body.drawn .w-flip .fc .u, body.drawn .w-flip .fc .d { background: #fff; border: 2px solid #1c1c1c; }
+  body.drawn .w-flip .fc .u { border-bottom-width: 1.5px; }
+  body.drawn .w-flip .fc .u span { margin-top: -2px; }  /* the top border would push the digits down */
+  body.drawn .w-flip .fc .d { border-top: 0; }
+  body.drawn .w-flip .fc .flap b::after { background: #e6e6e6; }
+  body.drawn .w-flip .fc::before, body.drawn .w-flip .fc::after { background: #1c1c1c; }
+  @media (prefers-reduced-motion: reduce) {
+    .w-timer.done circle.go { animation: none !important; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .el, .el::before, .cursor, .w-bars .bars i, .w-son .say { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<!-- the Drawn style's pen wobble: nudges an outline a few pixels this way and that -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="ink-wobble" x="-5%" y="-5%" width="110%" height="110%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.018" numOctaves="2" seed="4" result="noise"/>
+    <feDisplacementMap in="SourceGraphic" in2="noise" scale="6" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
+<canvas id="pattern"></canvas>
+<div id="elements"></div>
+<div id="balls"></div>
+<div id="cursors"></div>
+<div id="status">connecting…</div>
+<script src="/static/icons.js"></script>
+<script>
+  // Everything here is in projector pixels. The window is scaled to the
+  // projector size so the mouse, the cursor and the patterns share one
+  // coordinate space.
+  const canvas = document.getElementById("pattern");
+  const GRIP_FRACTION = 0.32, GRIP_MIN = 36, GRIP_MAX = 72;  // as in zones.py
+  const cursors = {};      // pointer source -> its cursor element
+  const status = document.getElementById("status");
+  let projector = { width: 1920, height: 1080 };
+  let pattern = "live";
+  let markers = [];       // calibration marker centres, projector px (from the server)
+  let markerRadius = 60;
+  let target = null;      // calibration check crosshair, projector px
+  let lightColours = {};  // solid colours for measuring the projector light
+  let ws = null;
+  const pointers = {};     // pointer source -> last pointer message
+  let zones = [];         // desk elements, projector px
+  let calendar = { connected: false, events: [] };
+  let playing = null;     // what's playing, or null
+  let weather = { configured: false, current: null, hourly: [], daily: [] };
+  let shadowMap = null;   // where the shadows are: {cols, rows, cells} (only with a glass ball on the desk)
+
+  const seenTiles = new Set();  // tiles that have already played their entrance
+
+  function drawElements() {
+    const box = document.getElementById("elements");
+    box.innerHTML = "";
+    box.style.display = pattern === "live" ? "" : "none";
+    const sx = window.innerWidth / projector.width, sy = window.innerHeight / projector.height;
+    let fresh = 0;
+    for (const z of zones) {
+      if (z.widget === "ball") continue;  // roams the desk: drawn by drawBalls
+      const el = document.createElement("div");
+      el.className = "el";
+      if (!seenTiles.has(z.id)) {  // pop in the first time only, not on every redraw
+        seenTiles.add(z.id);
+        el.classList.add("enter");
+        el.style.setProperty("--i", fresh++);
+        el.addEventListener("animationend", (e) => { if (e.animationName === "el-in") el.classList.remove("enter"); });
+      }
+      el.id = "el-" + z.id;
+      el.style.left = z.x * sx + "px";
+      el.style.top = z.y * sy + "px";
+      el.style.width = z.w * sx + "px";
+      el.style.height = z.h * sy + "px";
+      el.style.borderRadius = Math.min(z.w, z.h) * 0.22 * sy + "px";
+      el.dataset.widget = z.widget || "";
+      const g = Math.min(Math.max(Math.min(z.w, z.h) * GRIP_FRACTION, GRIP_MIN), GRIP_MAX);
+      el.style.setProperty("--grip", g * sx + "px");
+      if (z.shape) {  // a drawn zone: just its outline and name
+        el.classList.add("poly");
+        el.style.borderRadius = "0";
+        const pts = z.shape.map(([u, v]) => `${(u * 100).toFixed(2)},${(v * 100).toFixed(2)}`).join(" ");
+        el.innerHTML = `<svg class="zone" viewBox="0 0 100 100" preserveAspectRatio="none"><polygon points="${pts}" vector-effect="non-scaling-stroke"/></svg>` +
+          (z.label ? `<div class="zlabel" style="font-size:${Math.min(z.h * sy * 0.14, z.w * sx * 0.12, 34)}px">${esc(z.label)}</div>` : "");
+        box.appendChild(el);
+        continue;
+      }
+      const body = z.widget ? '<div class="w"></div>' : iconSvg(z.icon || defaultElementIcon(z.action));
+      el.innerHTML = '<div class="fill"></div>' + body +
+        `<div class="grip" style="width:${g * sx}px;height:${g * sy}px"><i></i><i></i><i></i><i></i><i></i><i></i></div>`;
+      box.appendChild(el);
+      if (z.widget) drawWidget(el, z);
+    }
+    drawBalls();
+  }
+
+  // ---- widgets: live content, thin and light ----
+
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const hhmm = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  // The clock: hours, minutes and seconds, no AM/PM.
+  const pad = (n) => String(n).padStart(2, "0");
+  const clockTime = (d, o = {}) => (o.hour24 ? pad(d.getHours()) : d.getHours() % 12 || 12) + ":" + pad(d.getMinutes()) +
+    (o.seconds === false ? "" : ":" + pad(d.getSeconds()));
+
+  function drawWidget(el, z) {
+    const w = el.querySelector(".w");
+    const sy = window.innerHeight / projector.height, sx = window.innerWidth / projector.width;
+    const H = z.h * sy, W = z.w * sx;
+    const o = z.options || {};
+    if (z.widget === "clock") {
+      const now = new Date(), text = clockTime(now, o), date = o.date !== false && H > 90;
+      w.className = "w w-clock";
+      // as big as fits: digits are about 0.56 em wide
+      w.innerHTML = `<div class="time" style="font-size:${Math.min(H * (date ? 0.5 : 0.62), W * 0.9 / (text.length * 0.56))}px;font-variant-numeric:tabular-nums">${text}</div>` +
+        (date ? `<div class="date" style="font-size:${Math.min(H * 0.14, W * 0.075)}px">${now.toLocaleDateString([], W / H < 1.6 ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "long", day: "numeric", month: "long" })}</div>` : "");
+    } else if (z.widget === "flip_clock") {
+      const now = new Date();
+      const vals = [o.hour24 ? pad(now.getHours()) : String(now.getHours() % 12 || 12), pad(now.getMinutes()), pad(now.getSeconds())];
+      const c = Math.min(W * 0.94, H / 3.2);  // three cards and two gaps of a tenth each
+      if (w.dataset.key !== String(c)) {  // build once; after that only the cards that changed flip
+        w.dataset.key = c;
+        w.className = "w w-flip";
+        w.style.setProperty("--c", c + "px");
+        w.innerHTML = vals.map((v) => `<div class="fc" data-v="${v}"><b class="u"><span>${v}</span></b><b class="d"><span>${v}</span></b>` +
+          `<i class="flap"><b class="u"><span>${v}</span></b><b class="d"><span>${v}</span></b></i></div>`).join("");
+      }
+      vals.forEach((v, i) => {
+        const card = w.children[i], old = card.dataset.v;
+        if (old === v) return;
+        const [top, bottom, topFlap, bottomFlap] = [...card.querySelectorAll("span")];  // the flap's front and back come last
+        card.dataset.v = v;
+        top.textContent = bottomFlap.textContent = v;
+        bottom.textContent = topFlap.textContent = old;
+        card.classList.remove("flip");
+        void card.offsetWidth;  // restart the animation
+        card.classList.add("flip");
+      });
+    } else if (z.widget === "calendar") {
+      w.classList.add("w-ticker");
+      const today = (calendar.events || []).filter((e) => e.today);
+      const where = o.locations !== false;
+      // With a location under some titles, the titles get a little smaller to make room.
+      w.style.fontSize = H * (where && today.some((e) => e.location) ? 0.36 : 0.42) + "px";
+      let items;
+      if (!calendar.connected) items = ["Connect a calendar on the Elements page"];
+      else if (calendar.error && !today.length) items = ["Calendar unavailable"];
+      else if (!today.length) items = ["Nothing on today"];
+      else items = today.map((e) => {
+        const when = e.all_day ? "All day" : hhmm(new Date(e.start));
+        const colour = e.color || calendar.color;  // the event's own, else the calendar's
+        return `<span class="ev${e.done ? " done" : ""}"${colour ? ` style="color:${esc(colour)}"` : ""}>` +
+          `<span><b>${esc(when)}</b>&ensp;${esc(e.title)}</span>` +
+          (where && e.location ? `<span class="loc">${esc(e.location)}</span>` : "") + "</span>";
+      });
+      items = items.map((i) => (i.startsWith("<span") ? i : `<span>${esc(i)}</span>`)).join("");
+      const key = items + "|" + H;
+      if (w.dataset.key !== key) {  // only rebuild when it changed, so the scroll doesn't restart
+        w.dataset.key = key;
+        w.innerHTML = `<div class="track">${items}${items}</div>`;
+        const half = w.querySelector(".track").scrollWidth / 2;
+        w.querySelector(".track").style.setProperty("--secs", Math.max(12, half / (TICKER_SPEED * sx)) + "s");
+      }
+    } else if (z.widget === "weather") {
+      drawWeather(w, z, W, H);
+    } else if (z.widget === "assistant") {
+      drawSon(w, z, W, H);
+    } else if (z.widget === "bars") {
+      w.className = "w w-bars";
+      const live = !!playing && playing.status === "playing" && !(playing.volume && playing.volume.muted);
+      // taller as the volume goes up, but never so low at a quiet volume that they look stuck
+      const peak = playing && playing.volume ? 0.4 + 0.6 * playing.volume.level : 1;
+      const n = Math.min(Math.max(Math.round(W / (H * 0.2)), 3), 21);
+      const key = [live, n, W, H].join();
+      if (w.dataset.key !== key) {  // rebuild only when the shape changes, so the dance doesn't restart
+        w.dataset.key = key;
+        let bars = "";
+        for (let i = 0; i < n; i++)  // each bar has its own pace and phase, so they don't move in step
+          bars += `<i style="--d:${(0.55 + ((i * 37) % 11) / 20).toFixed(2)}s;--o:-${(((i * 53) % 17) / 10).toFixed(1)}s"></i>`;
+        w.innerHTML = `<div class="bars${live ? "" : " rest"}" style="gap:${H * 0.05}px">${bars}</div>`;
+      }
+      w.firstChild.style.setProperty("--peak", peak);
+    } else if (z.widget === "timer") {
+      drawTimer(w, z, W, H);
+    } else if (z.widget === "volume") {
+      w.className = "w w-volume";
+      const g = Math.min(Math.max(Math.min(W, H) * GRIP_FRACTION, GRIP_MIN), GRIP_MAX) * Math.min(sx, sy);  // as in Zone.slider_level
+      const lv = Math.min(Math.max(volumeLevel ?? 0.5, 0), 1), th = Math.min(H * 0.2, 26 * sy), kn = Math.min(H * 0.5, th * 2.4);
+      const icon = Math.min(g * 0.55, H * 0.4);
+      w.innerHTML = `<div class="trk" style="left:${g}px;right:${g}px;height:${th}px"><i class="lv" style="width:${lv * 100}%"></i>` +
+        `<b class="knob" style="left:${lv * 100}%;width:${kn}px;height:${kn}px"></b></div>` +
+        `<span class="ico" style="right:${(g - icon) / 2}px">${iconSvg(volumeMuted ? "mute" : "volume", `style="width:${icon}px;height:${icon}px"`)}</span>`;
+    } else if (z.widget === "now_playing") {
+      w.className = "w w-np";
+      // The position moves on by itself (tickProgress); rebuild only when something shown changes,
+      // or a scrolling title would start over every time the volume or progress updates.
+      const key = JSON.stringify([H, W, o, playing && [playing.title, playing.artist, playing.app, playing.status, playing.art,
+        !!playing.timeline && playing.timeline.duration, playing.volume && playing.volume.muted]]);
+      if (w.dataset.key === key) { tickProgress(w); return; }
+      w.dataset.key = key;
+      if (!playing) {
+        w.innerHTML = `<div class="txt" style="font-size:${H * 0.24}px">Nothing playing</div>`;
+      } else {
+        const icon = playing.status === "playing" ? "pause" : "play";
+        const tl = o.progress !== false && playing.timeline, vol = o.volume !== false && playing.volume;
+        // With the progress row there, the title and artist shrink a little to make room.
+        const k = tl ? 0.85 : 1;
+        w.innerHTML = iconSvg(icon) +
+          `<div class="txt"><div class="title" style="font-size:${H * 0.28 * k}px">${esc(playing.title)}</div>` +
+          `<div class="artist" style="font-size:${H * 0.18 * k}px">${esc(playing.artist || playing.app || "")}</div>` +
+          (tl ? `<div class="prog" style="font-size:${H * 0.12}px"><span class="el-t"></span><span class="bar"><i></i></span>` +
+                `<span>${mmss(tl.duration)}</span></div>` : "") + "</div>" +
+          (vol ? `<div class="vol${vol.muted ? " muted" : ""}" style="font-size:${H * 0.12}px">` +
+                 `<span class="meter" style="height:${H * 0.42}px"><i style="height:${vol.muted ? 0 : vol.level * 100}%"></i></span>` +
+                 iconSvg(vol.muted ? "mute" : "volume") + "</div>" : "") +
+          (playing.art && o.art !== false ? `<img class="art" alt="" src="/api/now-playing/art?v=${encodeURIComponent(playing.art)}" style="height:${H * 0.74}px">` : "");
+        const svg = w.querySelector("svg");
+        svg.style.width = svg.style.height = H * 0.34 + "px";
+        const speaker = w.querySelector(".vol svg");
+        if (speaker) speaker.style.width = speaker.style.height = H * 0.16 + "px";
+        w.querySelectorAll(".title, .artist").forEach(scrollIfLong);  // after the icons have their size
+        tickProgress(w);
+      }
+    }
+  }
+
+  // ---- stopwatch: counts up on the server; rings every X minutes ----
+
+  const timers = {};  // zone id -> {total, left, elapsed, running, at, lastRing, ringFlash}
+  let volumeLevel = null, volumeMuted = false;  // the system volume, for the slider
+
+  function setTimer(t) {
+    const prev = timers[t.id];
+    timers[t.id] = {
+      total: t.total,
+      left: t.left,
+      elapsed: t.elapsed ?? (t.total - t.left),
+      running: t.running,
+      at: performance.now(),
+      lastRing: prev ? prev.lastRing : (t.total > 0 ? Math.floor((t.elapsed ?? 0) / t.total) : 0),
+      ringFlash: prev ? prev.ringFlash : 0
+    };
+  }
+
+  function timerNow(id) {
+    const t = timers[id];
+    if (!t) return null;
+    const dt = t.running ? (performance.now() - t.at) / 1000 : 0;
+    const elapsed = Math.max((t.elapsed || 0) + dt, 0);
+    const total = t.total || 300;
+    const cycle = total > 0 ? (elapsed % total) : 0;
+    const left = total > 0 ? (total - cycle) : 0;
+    return {
+      total,
+      elapsed,
+      cycle,
+      left,
+      running: t.running,
+      rings: total > 0 ? Math.floor(elapsed / total) : 0
+    };
+  }
+
+  function resetStopwatch(id) {
+    send({ type: "timer_reset", id });
+    if (timers[id]) {
+      timers[id].elapsed = 0;
+      timers[id].running = false;
+      timers[id].lastRing = 0;
+      timers[id].left = timers[id].total;
+    }
+    redrawWidgets("timer");
+  }
+
+  function drawTimer(w, z, W, H) {
+    w.className = "w w-timer";
+    const opts = z.options || {};
+    const designatedMinutes = Number(opts.minutes || 25);
+    const defTotal = designatedMinutes * 60;
+    const now = timerNow(z.id) || { total: defTotal, elapsed: 0, cycle: 0, left: defTotal, running: false, rings: 0 };
+    const t = timers[z.id];
+
+    // Periodic chime every designated interval while running
+    if (t && now.running && now.total > 0 && now.elapsed >= now.total) {
+      const ringNum = Math.floor(now.elapsed / now.total);
+      if (ringNum > (t.lastRing || 0)) {
+        t.lastRing = ringNum;
+        t.ringFlash = performance.now();
+        sfx("chime");
+      }
+    }
+
+    const u = Math.min(W, H), r = 46, c = 2 * Math.PI * r;
+    // Circular progress: fraction of the current X-minute interval completed (0 -> 1)
+    const progress = now.total > 0 ? (now.cycle / now.total) : 0;
+    const offset = c * (1 - progress);
+
+    const totalSecs = Math.floor(now.elapsed);
+    const hrs = Math.floor(totalSecs / 3600);
+    const mins = Math.floor((totalSecs % 3600) / 60);
+    const secs = totalSecs % 60;
+    const timeStr = hrs > 0
+      ? `${hrs}:${pad(mins)}:${pad(secs)}`
+      : `${pad(mins)}:${pad(secs)}`;
+
+    const intervalNote = `Every ${designatedMinutes}m`;
+    let note = "";
+    if (!now.running) {
+      note = now.elapsed === 0 ? `Press to start · ${intervalNote}` : `Paused · press to resume`;
+    } else {
+      if (now.rings > 0) {
+        note = `Chimed ${now.rings}× · ${intervalNote}`;
+      } else {
+        const leftSecs = Math.ceil(now.left);
+        const lMin = Math.floor(leftSecs / 60);
+        const lSec = leftSecs % 60;
+        note = `Ring in ${lMin}:${pad(lSec)} · ${intervalNote}`;
+      }
+    }
+
+    const isFlashing = t && t.ringFlash && (performance.now() - t.ringFlash < 1200);
+    w.classList.toggle("running", now.running);
+    w.classList.toggle("flashing", !!isFlashing);
+
+    w.innerHTML =
+      `<svg viewBox="0 0 100 100" style="width:${u * 0.94}px;height:${u * 0.94}px" fill="none">` +
+      `<circle cx="50" cy="50" r="${r}" stroke="#e4eaf1" stroke-width="4.5"/>` +
+      `<circle class="go" cx="50" cy="50" r="${r}" stroke="${isFlashing ? '#ffffff' : '#8fd3ff'}" stroke-width="${isFlashing ? 6.5 : 4.5}" ` +
+      `stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${offset}" transform="rotate(-90 50 50)"/>` +
+      `</svg>` +
+      `<div class="t" style="font-size:${u * (hrs > 0 ? 0.20 : 0.24)}px">${timeStr}` +
+      `<span class="s">${esc(note)}</span>` +
+      `</div>` +
+      (!now.running && now.elapsed > 0
+        ? `<button class="sw-reset" onclick="event.stopPropagation(); resetStopwatch('${esc(z.id)}')" title="Reset to 00:00">↺ Reset</button>`
+        : "");
+  }
+  setInterval(() => {
+    if (Object.values(timers).some((t) => t.running)) redrawWidgets("timer");
+  }, 250);
+
+  // ---- weather ----
+
+  function drawWeather(w, z, W, H) {
+    const o = z.options || {}, wx = weather;
+    w.className = "w w-wx";
+    const deg = (c) => Math.round(o.units === "c" ? c : c * 9 / 5 + 32) + "°";
+    const u = Math.min(W, H);
+    if (!wx.configured || !wx.current) {
+      w.style.justifyContent = "center";
+      w.innerHTML = `<div style="font-size:${u * 0.12}px;text-align:center">${esc(!wx.configured
+        ? "Set a place for the weather on the Elements page" : wx.error || "Loading the weather…")}</div>`;
+      return;
+    }
+    w.style.justifyContent = "";
+    const c = wx.current, wide = W / H >= 1.6, tall = !wide && H >= 360 && o.forecast !== false;
+    const icon = (kind, px) => iconSvg(kind, `style="width:${px}px;height:${px}px"`);
+    const hl = `H:${deg(c.hi)}&ensp;L:${deg(c.lo)}`;
+    let html;
+    if (!wide && !tall) {  // small: the place, the temperature, the sky
+      html = `<div class="place" style="font-size:${u * 0.11}px">${esc(wx.place)}</div>` +
+        `<div class="temp" style="font-size:${u * 0.32}px">${deg(c.temp)}</div>` +
+        `<div class="cond left" style="font-size:${u * 0.085}px">${icon(c.kind, u * 0.13)}<span>${esc(c.text)}</span><span>${hl}</span></div>`;
+    } else {
+      const k = wide ? H : W * 0.5;  // the top part is sized off a medium widget's height
+      html = `<div class="now"><div><div class="place" style="font-size:${k * 0.1}px">${esc(wx.place)}</div>` +
+        `<div class="temp" style="font-size:${k * 0.34}px">${deg(c.temp)}</div></div>` +
+        `<div class="cond" style="font-size:${k * 0.085}px">${icon(c.kind, k * 0.17)}<span>${esc(c.text)}</span><span>${hl}</span></div></div>`;
+      if (o.forecast !== false && wx.hourly.length) {
+        html += `<div class="hours" style="font-size:${k * 0.075}px${tall ? ";margin-top:6%" : ""}">` + wx.hourly.map((h) =>
+          `<div><span>${h.hour % 12 || 12}${h.hour < 12 ? "AM" : "PM"}</span>${icon(h.kind, k * 0.12)}<span>${deg(h.temp)}</span></div>`).join("") + "</div>";
+      }
+      if (tall && wx.daily.length) {  // large: the next days, each with its range on one shared scale
+        const lo = Math.min(...wx.daily.map((d) => d.lo)), hi = Math.max(...wx.daily.map((d) => d.hi)), span = Math.max(hi - lo, 1);
+        html += `<div class="days" style="font-size:${W * 0.042}px">` + wx.daily.map((d) =>
+          `<span>${new Date(d.date + "T12:00").toLocaleDateString([], { weekday: "short" })}</span>${icon(d.kind, W * 0.055)}` +
+          `<span class="lo">${deg(d.lo)}</span><span class="range"><i style="left:${(d.lo - lo) / span * 100}%;right:${(hi - d.hi) / span * 100}%"></i></span>` +
+          `<span>${deg(d.hi)}</span>`).join("") + "</div>";
+      }
+    }
+    w.innerHTML = html;
+  }
+
+  // ---- Son, the voice assistant ----
+  // Press his tile (or Space on this page) and he listens with the browser's speech
+  // recognition. What he heard goes to the server, which asks Claude; the reply is
+  // spoken here with the browser's voice. Only the page that listened speaks.
+  const son = { state: "idle", heard: "", reply: "", error: "" };
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognizer = null, asking = false;
+
+  // Son is a ring of light blue light. Each state sets targets for a few numbers and
+  // every frame eases towards them, so nothing ever jumps; size rides a soft spring.
+  // Same model as ring.py (the desktop Son): keep the two alike.
+  const RING_BLUE = [143, 211, 255], RING_CORAL = [255, 180, 168];  // light, so never read as shadow
+  const RING_LOOKS = {
+    idle:      { glow: .45, scale: 1.00, thick: 1.00, arc: 0, ripple: 0, breathe: .035, rate: .25, warn: 0, talk: 0 },
+    listening: { glow: .95, scale: 1.10, thick: 1.15, arc: 0, ripple: 1, breathe: .030, rate: .80, warn: 0, talk: 0 },
+    thinking:  { glow: .65, scale: .94, thick: .90, arc: 1, ripple: 0, breathe: .015, rate: .50, warn: 0, talk: 0 },
+    speaking:  { glow: .80, scale: 1.02, thick: 1.10, arc: 0, ripple: 0, breathe: 0, rate: 0, warn: 0, talk: 1 },
+    error:     { glow: .60, scale: .97, thick: 1.00, arc: 0, ripple: 0, breathe: .020, rate: .30, warn: 1, talk: 0 },
+  };
+  const ring = { ...RING_LOOKS.idle, state: "idle", scaleV: 0, breath: 0, orbit: 0, rippleT: 0, pulse: 0, clock: 0, last: 0, frame: 0 };
+  const stillMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+  function ringSet(state) {
+    state = RING_LOOKS[state] ? state : "idle";
+    if (state !== ring.state && (state === "speaking" || state === "listening")) ring.scaleV += 1.2;  // a soft pop
+    if (state === "error" && ring.state !== "error") ring.scaleV -= 1.0;
+    ring.state = state;
+    ringWake();
+  }
+
+  function ringStep(dt) {
+    dt = Math.min(Math.max(dt, 0), 0.1);
+    ring.clock += dt;
+    const want = RING_LOOKS[ring.state], k = 1 - Math.exp(-6 * dt);
+    for (const n of ["glow", "thick", "arc", "ripple", "breathe", "rate", "warn", "talk"]) ring[n] += (want[n] - ring[n]) * k;
+    ring.scaleV += (want.scale - ring.scale) * 140 * dt;
+    ring.scaleV *= Math.exp(-13 * dt);
+    ring.scale += ring.scaleV * dt;
+    ring.breath = (ring.breath + dt * ring.rate * 2 * Math.PI) % (2 * Math.PI);
+    ring.orbit = (ring.orbit + dt * 2 * Math.PI * (0.4 + 0.6 * ring.arc)) % (2 * Math.PI);
+    if (ring.ripple > 0.01) ring.rippleT += dt;
+    ring.pulse *= Math.exp(-9 * dt);
+  }
+
+  function ringDraw(cv) {
+    const S = cv.clientWidth, dpr = window.devicePixelRatio || 1;
+    if (!S) return;
+    if (cv.width !== Math.round(S * dpr)) cv.width = cv.height = Math.round(S * dpr);
+    const g = cv.getContext("2d"), still = stillMotion.matches, t = ring.clock;
+    const wob = .5 * Math.sin(t * 11) + .3 * Math.sin(t * 17.3 + 1) + .2 * Math.sin(t * 6.1 + 2);
+    const voice = still ? 0 : ring.talk * (.30 + .45 * Math.max(wob, 0)) + .5 * ring.pulse * Math.max(ring.talk, .3);
+    const breath = still ? 0 : Math.sin(ring.breath);
+    const R0 = S * 0.27, W0 = S * 0.065;
+    const r = R0 * (ring.scale * (1 + ring.breathe * breath) + .06 * voice);
+    const w = W0 * ring.thick * (1 + .35 * voice);
+    const a = Math.min(1, ring.glow * (1 + .25 * breath) + .3 * voice);
+    const m = Math.min(Math.max(ring.warn, 0), 1);
+    const c = RING_BLUE.map((v, i) => Math.round(v + (RING_CORAL[i] - v) * m)).join(",");
+    const C = S / 2;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, S, S);
+    // listening: rings of light spreading out
+    if (ring.ripple > 0.01 && !still) {
+      for (const k of [0, 0.5]) {
+        const p = (ring.rippleT / 1.4 + k) % 1;
+        g.strokeStyle = `rgba(${c},${(.67 * (1 - p) ** 1.5 * ring.ripple).toFixed(3)})`;
+        g.lineWidth = W0 * (.25 + .4 * (1 - p));
+        g.beginPath(); g.arc(C, C, r + p * R0 * 0.75, 0, 2 * Math.PI); g.stroke();
+      }
+    }
+    // the halo: brightest on the ring, fading inside and out
+    const reach = R0 * (.4 + .4 * a);
+    const halo = g.createRadialGradient(C, C, Math.max(0, r - reach * .7), C, C, r + reach);
+    const mid = Math.min(.99, (reach * .7) / (reach * 1.7));
+    halo.addColorStop(0, `rgba(${c},0)`);
+    halo.addColorStop(mid, `rgba(${c},${(.6 * a).toFixed(3)})`);
+    halo.addColorStop(1, `rgba(${c},0)`);
+    g.fillStyle = halo;
+    g.fillRect(0, 0, S, S);
+    // the ring and its bright core
+    g.lineWidth = w; g.strokeStyle = `rgba(${c},.93)`;
+    g.beginPath(); g.arc(C, C, r, 0, 2 * Math.PI); g.stroke();
+    g.lineWidth = w * .35; g.strokeStyle = `rgba(255,255,255,${(.6 + .25 * a).toFixed(3)})`;
+    g.beginPath(); g.arc(C, C, r, 0, 2 * Math.PI); g.stroke();
+    // thinking: a bright comet chasing round (clockwise, its tail behind it)
+    if (ring.arc > 0.01) {
+      const head = ring.orbit, tail = 0.28 * 2 * Math.PI;
+      const comet = g.createConicGradient(head - tail, C, C);
+      comet.addColorStop(0, "rgba(255,255,255,0)");
+      comet.addColorStop(.28, `rgba(255,255,255,${ring.arc.toFixed(3)})`);
+      comet.addColorStop(.2801, "rgba(255,255,255,0)");
+      g.lineWidth = w * 1.15; g.strokeStyle = comet;
+      g.beginPath(); g.arc(C, C, r, head - tail, head); g.stroke();
+    }
+    // a glint, drifting slowly round
+    const ga = -2.4 + Math.sin(t * .23) * .5, gx = C + r * Math.cos(ga), gy = C + r * Math.sin(ga);
+    const glint = g.createRadialGradient(gx, gy, 0, gx, gy, w * 1.3);
+    glint.addColorStop(0, "rgba(255,255,255,.9)");
+    glint.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = glint;
+    g.fillRect(gx - w * 1.3, gy - w * 1.3, w * 2.6, w * 2.6);
+  }
+
+  // One animation loop for every Son tile on the page; it stops when there are none.
+  function ringWake() {
+    if (ring.frame) return;
+    ring.last = performance.now();
+    ring.frame = requestAnimationFrame(ringTick);
+  }
+  function ringTick(now) {
+    ringStep((now - ring.last) / 1000);
+    ring.last = now;
+    const rings = document.querySelectorAll(".w-son canvas.ring");
+    rings.forEach(ringDraw);
+    ring.frame = rings.length ? requestAnimationFrame(ringTick) : 0;
+  }
+
+  // The words under him change with a quick fade instead of a jump. Words that only
+  // grow (what he hears, as you speak) update in place.
+  function sonLine(say, text) {
+    const span = say.firstElementChild;
+    const shown = say.dataset.text || "";
+    if (text === shown) return;
+    say.dataset.text = text;
+    clearTimeout(say._swap);
+    if (!shown || text.startsWith(shown) || shown.startsWith(text) || stillMotion.matches) {
+      span.textContent = text;
+      say.classList.remove("swap");
+      return;
+    }
+    say.classList.add("swap");
+    say._swap = setTimeout(() => { span.textContent = say.dataset.text; say.classList.remove("swap"); }, 150);
+  }
+
+  function drawSon(w, z, W, H) {
+    const o = z.options || {};
+    const line = son.state === "error" ? son.error
+      : son.state === "listening" ? (son.heard || "Listening…")
+      : son.state === "thinking" ? (o.transcript !== false && son.heard ? `“${son.heard}”` : "Thinking…")
+      : son.state === "speaking" ? (son.reply || "Talking…")
+      : !Recognition ? "This browser can't hear you; use Chrome or Edge"
+      : "Press to talk";
+    const tall = H > W * 0.7, u = Math.min(W, H);
+    const key = `${Math.round(W)}x${Math.round(H)}`;
+    if (w.dataset.son !== key) {  // built once per size: later redraws only change the words, so the ring never restarts
+      w.className = "w w-son";
+      w.dataset.son = key;
+      w.style.flexDirection = tall ? "column" : "row";
+      const px = Math.round(u * (tall ? 0.6 : 0.95));
+      w.innerHTML = `<canvas class="ring" style="width:${px}px;height:${px}px"></canvas>` +
+        `<div class="say" style="font-size:${Math.max(u * (tall ? 0.085 : 0.11), 12)}px"><span></span></div>`;
+    }
+    sonLine(w.querySelector(".say"), line);
+    ringWake();
+  }
+
+  function setSon(update) {
+    Object.assign(son, update);
+    ringSet(son.state);
+    redrawWidgets("assistant");
+  }
+
+  function listen() {
+    if (!Recognition) return setSon({ state: "error", error: "This browser has no speech recognition" });
+    if (recognizer) return recognizer.stop();  // pressing again while listening finishes early
+    speechSynthesis.cancel();  // never listen to ourselves
+    const r = recognizer = new Recognition();
+    r.lang = navigator.language || "en-US";
+    r.interimResults = true;
+    let heard = "", failed = false;
+    r.onresult = (e) => {
+      heard = Array.from(e.results, (res) => res[0].transcript).join("");
+      setSon({ state: "listening", heard });
+    };
+    r.onerror = (e) => {
+      failed = e.error !== "no-speech" && e.error !== "aborted";
+      if (failed) setSon({ state: "error", error: e.error === "not-allowed" ? "Allow the microphone for this page" : "Didn't catch that (" + e.error + ")" });
+    };
+    r.onend = () => {
+      recognizer = null;
+      if (failed) return sfx("error");
+      if (!heard.trim()) return setSon({ state: "idle", heard: "" });
+      ask(heard.trim());
+    };
+    setSon({ state: "listening", heard: "", reply: "", error: "" });
+    sfx("listen");
+    r.start();
+  }
+
+  async function ask(text) {
+    setSon({ state: "thinking", heard: text });
+    asking = true;
+    try {
+      const res = await fetch("/api/assistant", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.detail || res.statusText);
+      setSon({ state: "speaking", reply: body.reply });
+      sfx("click");
+      speak(body.reply);
+    } catch (err) {
+      setSon({ state: "error", error: String(err.message || err) });
+      sfx("error");
+      speak("Sorry, something went wrong.");
+    } finally {
+      asking = false;
+    }
+  }
+
+  function speak(text) {
+    if (!window.speechSynthesis || !text) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = navigator.language || "en-US";
+    u.onboundary = () => { ring.pulse = 1; };  // the ring throbs with each word
+    u.onend = () => { if (son.state === "speaking") setSon({ state: "idle" }); };
+    speechSynthesis.speak(u);
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (e.code === "Space" && !e.repeat) { e.preventDefault(); listen(); }
+  });
+
+  // ---- sounds ----
+  // Made here with the Web Audio API, no sound files: soft, round bell and bubble
+  // tones in the spirit of a console menu. They play only on the live view, and
+  // only after one click or key press on this page (browsers keep a page silent
+  // until then). M mutes and unmutes.
+  let audio = null, muted = false;
+  const lastSound = {};
+
+  function startAudio() {
+    if (!audio) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ac = new AC(), out = ac.createGain(), comp = ac.createDynamicsCompressor();
+      const echo = ac.createDelay(), feedback = ac.createGain(), dull = ac.createBiquadFilter();
+      out.gain.value = 0.5;
+      echo.delayTime.value = 0.11; feedback.gain.value = 0.28;
+      dull.type = "lowpass"; dull.frequency.value = 3200;
+      out.connect(comp); out.connect(echo);  // a little airy echo, each repeat duller
+      echo.connect(dull); dull.connect(feedback); feedback.connect(echo); dull.connect(comp);
+      comp.connect(ac.destination);  // the compressor keeps a flurry of sounds from clipping
+      audio = { ac, out };
+    }
+    if (audio.ac.state === "suspended") audio.ac.resume();
+  }
+  for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, startAudio);
+  window.addEventListener("keydown", (e) => { if (e.key === "m" || e.key === "M") muted = !muted; });
+  const soundReady = () => !!audio && audio.ac.state === "running";
+
+  // One note: a sine (or other) tone that fades in and out, optionally sliding to another pitch.
+  function note(freq, dur, { type = "sine", gain = 0.3, to = 0, at = 0, attack = 0.006 } = {}) {
+    const ac = audio.ac, t = ac.currentTime + at, osc = ac.createOscillator(), g = ac.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    if (to) osc.frequency.exponentialRampToValueAtTime(to, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(g); g.connect(audio.out);
+    osc.start(t); osc.stop(t + dur + 0.05);
+  }
+  // A glassy bell: the note with two quieter, shorter overtones.
+  function bell(freq, dur, gain, at = 0) {
+    note(freq, dur, { gain, at });
+    note(freq * 2.76, dur * 0.5, { gain: gain * 0.35, at });
+    note(freq * 5.4, dur * 0.25, { gain: gain * 0.15, at });
+  }
+
+  // v is 0-1 (how hard); cooldown is the least gap between two of the same sound, in ms.
+  const SOUNDS = {
+    chime: { cooldown: 800, play: () => { bell(1046.5, 0.65, 0.22, 0.00); bell(1318.5, 0.65, 0.20, 0.12); bell(1568.0, 0.85, 0.25, 0.24); bell(2093.0, 1.30, 0.28, 0.38); } },
+    hover: { cooldown: 45, play: () => bell(1568, 0.16, 0.13) },
+    click: { cooldown: 60, play: () => { note(520, 0.14, { to: 1040, gain: 0.28 }); bell(1568, 0.28, 0.15, 0.05); bell(2093, 0.3, 0.09, 0.12); } },
+    error: { cooldown: 120, play: () => { note(260, 0.22, { type: "triangle", to: 170, gain: 0.3 }); note(196, 0.26, { type: "triangle", to: 130, gain: 0.25, at: 0.1 }); } },
+    listen: { cooldown: 200, play: () => { bell(1047, 0.2, 0.12); bell(1568, 0.3, 0.12, 0.09); } },
+    grab: { cooldown: 80, play: () => { note(400, 0.13, { type: "triangle", to: 760, gain: 0.22 }); bell(1047, 0.18, 0.1, 0.04); } },
+    drop: { cooldown: 80, play: () => { note(720, 0.15, { type: "triangle", to: 430, gain: 0.2 }); bell(784, 0.16, 0.07, 0.03); } },
+    // the ball: a soft round thump with a little glass ring, higher and louder the harder it's hit
+    hit: { cooldown: 70, play: (v) => { const f = 190 + 150 * v + Math.random() * 40; note(f, 0.17, { to: f * 0.5, gain: 0.1 + 0.32 * v }); bell(1318 + Math.random() * 260, 0.22, 0.03 + 0.12 * v, 0.005); } },
+    wall: { cooldown: 90, play: (v) => note(150 + Math.random() * 30, 0.13, { to: 80, gain: 0.06 + 0.2 * v }) },
+  };
+
+  function sfx(name, v = 1) {
+    if (!soundReady() || muted || pattern !== "live") return;
+    const now = performance.now(), sound = SOUNDS[name];
+    if (now - (lastSound[name] || 0) < sound.cooldown) return;
+    lastSound[name] = now;
+    // letting go of a press re-enters the element: that isn't a new hover
+    if (name === "click" || name === "error") lastSound.hover = now + 400;
+    sound.play(Math.min(Math.max(v, 0), 1));
+  }
+  // The ball struck something at this speed (px/s): too soft to hear, nothing.
+  const ballHit = (name, speed) => { if (speed > 140) sfx(name, speed / 1600); };
+
+  // ---- the glass ball ----
+  // Each ball rolls freely over the whole desk; its element is only where it
+  // starts and how big it is. The mouse and each hand's fingertip are
+  // round pushers; every shadow on the desk (the server's coarse shadow map) is
+  // a solid it bounces off and is shoved along by. Pinching the ball picks it
+  // up; letting go throws it.
+
+  const BALL_TINTS = {  // centre, body, rim (black is flat; the rest are light)
+    black: ["#000000", "#000000", "#000000"], clear: ["#ffffff", "#eef4fa", "#cfdbe8"], blue: ["#f4faff", "#dcebfb", "#b9d3ef"],
+    green: ["#f6fdf8", "#dcf2e4", "#bcdfc9"], rose: ["#fff7fa", "#fbe1ea", "#efc3d2"],
+    amber: ["#fffaf0", "#fbecd0", "#efd3a3"],
+  };
+  const FINGER_RADIUS = 30, FRICTION = 0.45, WALL_BOUNCE = 0.75, HIT_BOUNCE = 0.6, MAX_SPEED = 2600;
+  const balls = {};       // element id -> {x, y, vx, vy, spin, heldBy, home}
+  const motion = {};      // pointer source -> {x, y, vx, vy, t}: how fast each pointer moves
+
+  const ballRadius = (z) => Math.min(z.w, z.h) / 2;
+
+  // One ball per ball element. Placing the element somewhere new (the editor)
+  // puts the ball there; otherwise it carries on from where it rolled to.
+  function drawBalls() {
+    const layer = document.getElementById("balls");
+    layer.innerHTML = "";
+    layer.style.display = pattern === "live" ? "" : "none";
+    const ids = new Set();
+    for (const z of zones) {
+      if (z.widget !== "ball") continue;
+      ids.add(z.id);
+      const home = [z.x, z.y, z.w, z.h].join(",");
+      let b = balls[z.id];
+      if (!b || b.home !== home) b = balls[z.id] = { x: z.x + z.w / 2, y: z.y + z.h / 2, vx: 0, vy: 0, spin: 0, heldBy: null, home };
+      const name = BALL_TINTS[(z.options || {}).tint] ? z.options.tint : "black";
+      const ball = document.createElement("div");
+      ball.className = "ball" + (name === "black" ? " black" : "");
+      ball.innerHTML = "<i></i>";
+      BALL_TINTS[name].forEach((c, i) => ball.style.setProperty("--g" + (i + 1), c));
+      b.el = ball;
+      layer.append(ball);
+      placeBall(b, ballRadius(z));
+    }
+    for (const id of Object.keys(balls)) if (!ids.has(id)) delete balls[id];
+  }
+
+  function placeBall(b, r) {
+    const sx = window.innerWidth / projector.width, sy = window.innerHeight / projector.height;
+    const d = 2 * r * sx, lx = (b.x - r) * sx, ly = (b.y - r) * sy;
+    b.el.style.width = b.el.style.height = d + "px";
+    b.el.style.fontSize = r * sx * 0.5 + "px";
+    b.el.style.transform = `translate(${lx}px, ${ly}px)`;
+    b.el.firstChild.style.transform = `rotate(${b.spin}rad)`;
+  }
+
+  function trackMotion(msg) {
+    const now = performance.now(), m = motion[msg.source];
+    if (!msg.visible) { delete motion[msg.source]; return; }
+    if (!m) { motion[msg.source] = { x: msg.x, y: msg.y, vx: 0, vy: 0, t: now }; return; }
+    const dt = Math.max((now - m.t) / 1000, 0.008);
+    m.vx = 0.5 * m.vx + 0.5 * (msg.x - m.x) / dt;  // smoothed: pointer messages come in uneven bursts
+    m.vy = 0.5 * m.vy + 0.5 * (msg.y - m.y) / dt;
+    Object.assign(m, { x: msg.x, y: msg.y, t: now });
+  }
+
+  function decodeShadowMap(msg) {
+    const raw = atob(msg.bits), cells = new Uint8Array(msg.cols * msg.rows);
+    for (let i = 0; i < cells.length; i++) cells[i] = (raw.charCodeAt(i >> 3) >> (7 - (i & 7))) & 1;
+    // how long since the last map: shadows move in steps of one map, not one frame
+    const now = performance.now(), gap = shadowMap ? Math.min(Math.max((now - shadowMap.at) / 1000, 1 / 60), 0.1) : 1 / 30;
+    return { cols: msg.cols, rows: msg.rows, cells, at: now, gap };
+  }
+
+  // Push the ball out of every shadow cell it overlaps, and along at the speed the
+  // shadow is coming in at. A still shadow is a wall it bounces off.
+  function shadowPush(b, r, dt) {
+    const m = shadowMap;
+    if (!m) return;
+    const cw = projector.width / m.cols, ch = projector.height / m.rows;
+    const c0 = Math.max(0, Math.floor((b.x - r) / cw)), c1 = Math.min(m.cols - 1, Math.floor((b.x + r) / cw));
+    const r0 = Math.max(0, Math.floor((b.y - r) / ch)), r1 = Math.min(m.rows - 1, Math.floor((b.y + r) / ch));
+    let nx = 0, ny = 0, deepest = 0;
+    for (let row = r0; row <= r1; row++) {
+      for (let col = c0; col <= c1; col++) {
+        if (!m.cells[row * m.cols + col]) continue;
+        // nearest point of the cell to the ball's centre
+        const px = Math.min(Math.max(b.x, col * cw), (col + 1) * cw), py = Math.min(Math.max(b.y, row * ch), (row + 1) * ch);
+        let dx = b.x - px, dy = b.y - py, d = Math.hypot(dx, dy);
+        if (d >= r) continue;
+        if (d < 1e-6) { dx = b.x - (col + 0.5) * cw; dy = b.y - (row + 0.5) * ch; d = Math.hypot(dx, dy) || 1; }
+        const pen = r - Math.min(d, r);
+        nx += dx / d * pen; ny += dy / d * pen;
+        deepest = Math.max(deepest, pen);
+      }
+    }
+    const len = Math.hypot(nx, ny);
+    if (!deepest || len < 1e-6) return;  // clear of shadow, or buried in it (wait to be uncovered)
+    nx /= len; ny /= len;
+    b.x += nx * deepest; b.y += ny * deepest;
+    const along = b.vx * nx + b.vy * ny, push = Math.min(deepest / Math.max(dt, m.gap || dt), MAX_SPEED) * 0.85;
+    const want = Math.max(push, -along * HIT_BOUNCE);  // shoved by a moving shadow, or bounced off a still one
+    if (along < want) { b.vx += nx * (want - along); b.vy += ny * (want - along); ballHit("hit", want - along); }
+  }
+
+  function fingerPush(b, r, src, p) {
+    const m = motion[src] || { vx: 0, vy: 0 };
+    let dx = b.x - p.x, dy = b.y - p.y, d = Math.hypot(dx, dy);
+    const reach = r + FINGER_RADIUS;
+    if (d >= reach) return;
+    if (d < 1e-6) { dx = 0; dy = -1; d = 1; }
+    const nx = dx / d, ny = dy / d;
+    b.x += nx * (reach - d); b.y += ny * (reach - d);
+    const rel = (b.vx - m.vx) * nx + (b.vy - m.vy) * ny;
+    if (rel < 0) { b.vx -= (1 + HIT_BOUNCE) * rel * nx; b.vy -= (1 + HIT_BOUNCE) * rel * ny; ballHit("hit", -rel); }
+  }
+
+  // The other elements are solid: a ball bounces off their rounded corners and sides
+  // (rounded as drawn). A rounded box is a box shrunk by its corner radius, grown back
+  // by the same radius around whatever is nearest.
+  function collideTile(b, r, z) {
+    const cr = Math.min(z.w, z.h) * 0.22;
+    const px = Math.min(Math.max(b.x, z.x + cr), z.x + z.w - cr), py = Math.min(Math.max(b.y, z.y + cr), z.y + z.h - cr);
+    const dx = b.x - px, dy = b.y - py, d = Math.hypot(dx, dy);
+    if (d >= r + cr) return;
+    let nx, ny, pen;
+    if (d > 1e-6) { nx = dx / d; ny = dy / d; pen = r + cr - d; }
+    else {  // the centre is inside the box (it was moved under the ball): leave by the nearest side
+      const sides = [[b.x - z.x, -1, 0], [z.x + z.w - b.x, 1, 0], [b.y - z.y, 0, -1], [z.y + z.h - b.y, 0, 1]];
+      const [gap, sx, sy] = sides.reduce((m, c) => (c[0] < m[0] ? c : m));
+      nx = sx; ny = sy; pen = gap + r;
+    }
+    b.x += nx * pen; b.y += ny * pen;
+    const vn = b.vx * nx + b.vy * ny;
+    if (vn < 0) { b.vx -= (1 + WALL_BOUNCE) * vn * nx; b.vy -= (1 + WALL_BOUNCE) * vn * ny; ballHit("wall", -vn); }
+  }
+
+  // Balls bounce off each other. Weight goes with area, so a big ball shoves a small one;
+  // a ball held in a hand can't be pushed, and carries the hand's speed.
+  const BALL_BOUNCE = 0.9;
+  function collideBalls(list) {
+    const speed = (b) => (b.heldBy && motion[b.heldBy]) || b;
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const [a, ra] = list[i], [c, rc] = list[j];
+        let dx = c.x - a.x, dy = c.y - a.y, d = Math.hypot(dx, dy);
+        if (d >= ra + rc) continue;
+        if (d < 1e-6) { dx = 1; dy = 0; d = 1; }
+        const nx = dx / d, ny = dy / d, ia = a.heldBy ? 0 : 1 / (ra * ra), ic = c.heldBy ? 0 : 1 / (rc * rc), total = ia + ic;
+        if (!total) continue;
+        const pen = ra + rc - d;
+        a.x -= nx * pen * ia / total; a.y -= ny * pen * ia / total;
+        c.x += nx * pen * ic / total; c.y += ny * pen * ic / total;
+        const va = speed(a), vc = speed(c), rel = (vc.vx - va.vx) * nx + (vc.vy - va.vy) * ny;
+        if (rel >= 0) continue;  // already moving apart
+        const impulse = -(1 + BALL_BOUNCE) * rel / total;
+        a.vx -= impulse * ia * nx; a.vy -= impulse * ia * ny;
+        c.vx += impulse * ic * nx; c.vy += impulse * ic * ny;
+        ballHit("hit", -rel);
+      }
+    }
+  }
+
+  let lastStep = performance.now();
+  function stepBalls(now) {
+    const dt = Math.min(Math.max((now - lastStep) / 1000, 1e-3), 1 / 30);
+    lastStep = now;
+    const active = [], tiles = zones.filter((z) => z.widget !== "ball");
+    for (const z of zones) {
+      const b = balls[z.id];
+      if (z.widget !== "ball" || !b || !b.el || pattern !== "live") continue;
+      const r = ballRadius(z);
+      // a pinch on the ball holds it; letting go throws it at the hand's speed
+      const holder = b.heldBy && pointers[b.heldBy];
+      if (b.heldBy && !(holder && holder.visible && holder.pressed)) {
+        const m = motion[b.heldBy];
+        if (m) { b.vx = m.vx; b.vy = m.vy; }
+        b.heldBy = null;
+        sfx("drop");
+      }
+      if (!b.heldBy) {
+        for (const [src, p] of Object.entries(pointers)) {
+          if (p.visible && p.pressed && !p.wasPressed && Math.hypot(p.x - b.x, p.y - b.y) <= r * 1.15) { b.heldBy = src; sfx("grab"); break; }
+        }
+      }
+      if (b.heldBy) {
+        const p = pointers[b.heldBy];
+        b.x = p.x; b.y = p.y;
+      } else {
+        for (const [src, p] of Object.entries(pointers)) if (p.visible && !p.pressed) fingerPush(b, r, src, p);
+        shadowPush(b, r, dt);
+        const f = Math.exp(-FRICTION * dt);
+        b.vx *= f; b.vy *= f;
+        const speed = Math.hypot(b.vx, b.vy);
+        if (speed > MAX_SPEED) { b.vx *= MAX_SPEED / speed; b.vy *= MAX_SPEED / speed; }
+        if (speed < 2) b.vx = b.vy = 0;  // come to rest
+        b.x += b.vx * dt; b.y += b.vy * dt;
+        for (const tile of tiles) collideTile(b, r, tile);  // (a held ball passes over them: it is in a hand)
+      }
+      // the edges of the desk are walls too
+      const pvx = b.vx, pvy = b.vy;
+      const W = projector.width, H = projector.height;
+      if (b.x < r) { b.x = r; b.vx = Math.abs(b.vx) * WALL_BOUNCE; }
+      if (b.x > W - r) { b.x = W - r; b.vx = -Math.abs(b.vx) * WALL_BOUNCE; }
+      if (b.y < r) { b.y = r; b.vy = Math.abs(b.vy) * WALL_BOUNCE; }
+      if (b.y > H - r) { b.y = H - r; b.vy = -Math.abs(b.vy) * WALL_BOUNCE; }
+      if (b.vx !== pvx || b.vy !== pvy) ballHit("wall", Math.hypot(b.vx !== pvx ? pvx : 0, b.vy !== pvy ? pvy : 0));
+      b.spin += Math.hypot(b.vx, b.vy) * dt / r * (b.vx < 0 ? -1 : 1);
+      active.push([b, r]);
+    }
+    collideBalls(active);
+    for (const [b, r] of active) placeBall(b, r);
+    for (const p of Object.values(pointers)) p.wasPressed = p.visible && p.pressed;
+    requestAnimationFrame(stepBalls);
+  }
+  requestAnimationFrame(stepBalls);
+
+  const NOW_PLAYING_SPEED = 45;  // projector px per second
+
+  // Text wider than its box scrolls round: two copies side by side, slid left by one copy.
+  function scrollIfLong(el) {
+    if (el.scrollWidth <= el.clientWidth + 1) return;
+    el.innerHTML = `<span class="mq"><span>${el.innerHTML}</span><span>${el.innerHTML}</span></span>`;
+    const mq = el.firstChild, half = mq.scrollWidth / 2, sx = window.innerWidth / projector.width;
+    mq.style.setProperty("--secs", half / (NOW_PLAYING_SPEED * sx) / 0.85 + "s");  // 15% of it is the pause
+  }
+
+  const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+
+  // The song's position, carried on from the server's last reading while it plays.
+  function tickProgress(w) {
+    const level = w.querySelector(".vol .meter i");  // the volume moves in place, so a scrolling title carries on
+    if (level && playing && playing.volume) level.style.height = (playing.volume.muted ? 0 : playing.volume.level * 100) + "%";
+    const tl = playing && playing.timeline;
+    const bar = w.querySelector(".prog .bar i"), t = w.querySelector(".prog .el-t");
+    if (!tl || !bar) return;
+    const pos = Math.min(tl.duration, tl.position + (playing.status === "playing" ? Math.max(0, Date.now() / 1000 - tl.position_at) : 0));
+    bar.style.width = (pos / tl.duration) * 100 + "%";
+    t.textContent = mmss(pos);
+  }
+  setInterval(() => document.querySelectorAll(".w-np").forEach(tickProgress), 500);
+
+  const TICKER_SPEED = 35;  // projector px per second
+
+  // The ticker stops while any pointer (a hand or the mouse) rests on it, and the
+  // event under the pointer is lifted and highlighted while the rest fade back.
+  function pauseTickers() {
+    for (const z of zones) {
+      if (z.widget !== "calendar") continue;
+      const w = document.querySelector(`#el-${CSS.escape(z.id)} .w`);
+      if (!w) continue;
+      const hit = Object.values(pointers).find((p) => p.visible &&
+        p.x >= z.x && p.x <= z.x + z.w && p.y >= z.y && p.y <= z.y + z.h);
+      w.classList.toggle("paused", !!hit);
+      const cx = hit ? hit.x * window.innerWidth / projector.width : -1;
+      let any = false;
+      for (const s of w.querySelectorAll(".track > span.ev")) {
+        const r = s.getBoundingClientRect();
+        const on = !!hit && cx >= r.left && cx <= r.right;
+        any = any || on;
+        if (s.classList.contains("focus") !== on) s.classList.toggle("focus", on);
+      }
+      w.classList.toggle("has-focus", any);
+    }
+  }
+
+  function redrawWidgets(kind) {
+    for (const z of zones) {
+      if (z.widget !== kind) continue;
+      const el = document.getElementById("el-" + z.id);
+      if (el && !el.classList.contains("dragging")) drawWidget(el, z);
+    }
+  }
+  setInterval(() => { redrawWidgets("clock"); redrawWidgets("flip_clock"); }, 1000);
+  setInterval(() => redrawWidgets("calendar"), 60000);  // "done" marks move on as the day goes
+
+  function zoneEvent(msg) {
+    const el = document.getElementById("el-" + msg.id);
+    if (!el) return;
+    if (msg.state === "enter") {
+      sfx("hover");
+      if (msg.hold) {  // touch mode: the fill sweeps across while you rest on it
+        el.style.setProperty("--hold", msg.hold + "s");
+        el.classList.add("touch");
+      } else {
+        el.classList.add("hover");
+      }
+    } else if (msg.state === "leave") {
+      el.classList.remove("touch", "hover");
+    } else if (msg.state === "grab") {
+      el.classList.add("dragging");
+      sfx("grab");
+    } else if (msg.state === "drop") {
+      el.classList.remove("dragging");
+      sfx("drop");
+    } else if (msg.state === "fired") {
+      sfx(msg.ok === false ? "error" : "click");
+      el.classList.remove("fired");
+      void el.offsetWidth;  // restart the flash animation
+      el.classList.add("fired");
+    }
+  }
+
+  function zoneMove(msg) {
+    const el = document.getElementById("el-" + msg.id);
+    const z = zones.find((z) => z.id === msg.id);
+    if (!el || !z) return;
+    z.x = msg.x; z.y = msg.y;
+    el.style.left = msg.x * window.innerWidth / projector.width + "px";
+    el.style.top = msg.y * window.innerHeight / projector.height + "px";
+  }
+
+  function toProjector(clientX, clientY) {
+    return {
+      x: clientX * projector.width / window.innerWidth,
+      y: clientY * projector.height / window.innerHeight,
+    };
+  }
+
+  // One cursor per pointer: the mouse ("sim") and each hand ("shadow", "shadow2").
+  // The hand skeleton is not projected: light landing inside the shadow would cut
+  // holes in it, and a hole is what a pinch looks like.
+  function drawCursors() {
+    const box = document.getElementById("cursors");
+    const show = !pattern.startsWith("light-");
+    for (const [src, p] of Object.entries(pointers)) {
+      let c = cursors[src];
+      if (!c) {
+        c = cursors[src] = document.createElement("div");
+        box.appendChild(c);
+      }
+      if (!p.visible || !show) { c.style.display = "none"; continue; }
+      c.className = `cursor ${src}${p.pressed ? " pressed" : ""}`;
+      c.style.display = "block";
+      c.style.left = p.x * window.innerWidth / projector.width + "px";
+      c.style.top = p.y * window.innerHeight / projector.height + "px";
+    }
+    if (pattern === "live") {
+      const shown = Object.entries(pointers).filter(([, p]) => p.visible);
+      status.textContent = (soundReady() ? "" : "click here once for sound · ") + "connected · " + (shown.length
+        ? shown.map(([src, p]) => `${src} ${Math.round(p.x)}, ${Math.round(p.y)}${p.pressed ? " (pressed)" : ""}`).join(" · ")
+        : "no pointer");
+    }
+  }
+
+  function physicalSize() {
+    const dpr = window.devicePixelRatio;
+    return { width: Math.round(window.innerWidth * dpr), height: Math.round(window.innerHeight * dpr) };
+  }
+
+  function drawPattern() {
+    const dpr = window.devicePixelRatio;
+    canvas.width = Math.round(window.innerWidth * dpr);
+    canvas.height = Math.round(window.innerHeight * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(canvas.width / projector.width, 0, 0, canvas.height / projector.height, 0, 0);
+    const W = projector.width, H = projector.height;
+    ctx.clearRect(0, 0, W, H);
+    status.style.display = pattern === "live" ? "" : "none";
+    drawElements();
+
+    if (pattern === "black") {
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, W, H);
+    } else if (pattern.startsWith("light-")) {
+      ctx.fillStyle = lightColours[pattern.slice(6)] || "#fff";
+      ctx.fillRect(0, 0, W, H);
+      document.querySelectorAll(".cursor").forEach((c) => (c.style.display = "none"));
+    } else if (pattern === "grid") {
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = "#999";
+      ctx.fillStyle = "#555";
+      ctx.font = "16px system-ui";
+      for (let x = 0; x <= W; x += 100) {
+        ctx.lineWidth = x % 500 === 0 ? 3 : 1;
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+        if (x > 0 && x < W - 60) ctx.fillText(x, x + 4, 30);
+      }
+      for (let y = 0; y <= H; y += 100) {
+        ctx.lineWidth = y % 500 === 0 ? 3 : 1;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+        if (y > 0 && y < H - 30) ctx.fillText(y, 14, y - 4);
+      }
+      // Edge of the configured projector area, so clipping is visible.
+      ctx.strokeStyle = "#e0402a";
+      ctx.lineWidth = 8;
+      ctx.strokeRect(4, 4, W - 8, H - 8);
+      const phys = physicalSize();
+      const match = phys.width === W && phys.height === H;
+      ctx.fillStyle = "#222";
+      ctx.textAlign = "center";
+      ctx.font = "bold 48px system-ui";
+      ctx.fillText("ShadowDesk projector", W / 2, H / 2 - 40);
+      ctx.font = "32px system-ui";
+      ctx.fillText(`configured ${W}×${H} · window ${phys.width}×${phys.height}`, W / 2, H / 2 + 10);
+      ctx.fillStyle = match ? "#1a7f37" : "#c00";
+      ctx.fillText(match ? "sizes match" : "sizes differ: go fullscreen (F11) or fix --width/--height",
+                   W / 2, H / 2 + 60);
+      ctx.textAlign = "start";
+    } else if (pattern === "corners") {
+      // Calibration markers: black discs with a white centre dot to aim at,
+      // numbered on the side facing the middle of the desk.
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, W, H);
+      const r = markerRadius;
+      ctx.font = `bold ${Math.round(r * 0.8)}px system-ui`;
+      ctx.textBaseline = "middle";
+      markers.forEach(([x, y], i) => {
+        ctx.fillStyle = "#000";
+        ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.fill();
+        ctx.fillStyle = "#fff";
+        ctx.beginPath(); ctx.arc(x, y, r * 0.12, 0, 2 * Math.PI); ctx.fill();
+        const right = x < W / 2 || i === 4;
+        ctx.fillStyle = "#000";
+        ctx.textAlign = right ? "left" : "right";
+        ctx.fillText(String(i + 1), x + (right ? 1 : -1) * r * 1.35, y);
+      });
+      ctx.textAlign = "start";
+      ctx.textBaseline = "alphabetic";
+    } else if (pattern === "colorbars") {
+      const bars = ["#fff", "#ff0", "#0ff", "#0f0", "#f0f", "#f00", "#00f", "#000"];
+      bars.forEach((c, i) => {
+        ctx.fillStyle = c;
+        ctx.fillRect(i * W / bars.length, 0, W / bars.length + 1, H);
+      });
+    }
+    // "white" and "live" leave the white body showing.
+
+    if (target) {
+      // Where a point clicked in the camera view lands on the desk.
+      const [x, y] = target;
+      ctx.strokeStyle = "#0057ff";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x - 40, y); ctx.lineTo(x + 40, y);
+      ctx.moveTo(x, y - 40); ctx.lineTo(x, y + 40);
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, 18, 0, 2 * Math.PI); ctx.stroke();
+    }
+  }
+
+  function reportDisplay() {
+    send({
+      type: "display_info",
+      window: { width: window.innerWidth, height: window.innerHeight },
+      screen: { width: window.screen.width, height: window.screen.height },
+      dpr: window.devicePixelRatio,
+      fullscreen: !!document.fullscreenElement ||
+        (window.innerWidth === window.screen.width && window.innerHeight === window.screen.height),
+    });
+  }
+
+  function send(msg) {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  }
+
+  function connect() {
+    ws = new WebSocket(`ws://${location.host}/ws?role=projector`);
+    ws.onopen = () => {
+      status.textContent = "connected";
+      status.className = "";
+      reportDisplay();
+    };
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "hello") {
+        projector = msg.projector;
+        pattern = msg.pattern;
+        markers = msg.markers;
+        markerRadius = msg.marker_radius;
+        lightColours = msg.light_colours;
+        drawPattern();
+      } else if (msg.type === "pointer") {
+        trackMotion(msg);
+        msg.wasPressed = !!(pointers[msg.source] && pointers[msg.source].wasPressed);
+        pointers[msg.source] = msg;
+        drawCursors();
+        pauseTickers();
+      } else if (msg.type === "pattern") {
+        pattern = msg.pattern;
+        target = null;
+        drawPattern();
+      } else if (msg.type === "scene") {
+        document.body.classList.toggle("drawn", msg.style === "drawn");  // the scene's UI style; Wii is the default look
+        zones = msg.zones;
+        for (const id of Object.keys(timers)) delete timers[id];
+        for (const t of Object.values(msg.timers || {})) setTimer(t);
+        drawElements();
+      } else if (msg.type === "timer") {
+        setTimer(msg);
+        redrawWidgets("timer");
+      } else if (msg.type === "volume") {
+        volumeLevel = msg.level;
+        redrawWidgets("volume");
+      } else if (msg.type === "zone") {
+        zoneEvent(msg);
+      } else if (msg.type === "calendar") {
+        calendar = msg;
+        redrawWidgets("calendar");
+      } else if (msg.type === "now_playing") {
+        playing = msg.playing;
+        if (playing && playing.volume) { volumeLevel = playing.volume.level; volumeMuted = !!playing.volume.muted; }
+        redrawWidgets("now_playing");
+        redrawWidgets("bars");
+        redrawWidgets("volume");
+      } else if (msg.type === "weather") {
+        weather = msg;
+        redrawWidgets("weather");
+      } else if (msg.type === "assistant") {
+        if (msg.state === "listening" && !msg.voice) listen();  // his tile was pressed (msg.voice: the PC's LiveKit Son is listening)
+        else if (!recognizer && !asking) {  // another page asked: show it, but don't speak it
+          setSon({ state: msg.state, heard: msg.heard || "", reply: msg.reply || "", error: msg.error || "" });
+          if (msg.state === "speaking") setTimeout(() => { if (son.state === "speaking" && !asking) setSon({ state: "idle" }); }, 8000);
+        }
+      } else if (msg.type === "shadow_map") {
+        shadowMap = decodeShadowMap(msg);
+      } else if (msg.type === "zone_move") {
+        zoneMove(msg);
+      } else if (msg.type === "target") {
+        target = [msg.x, msg.y];
+        drawPattern();
+      } else if (msg.type === "error") {
+        console.warn("server rejected message:", msg.error);
+      }
+    };
+    ws.onclose = () => {
+      status.style.display = "";
+      status.textContent = "disconnected, retrying…";
+      status.className = "down";
+      setTimeout(connect, 1000);
+    };
+  }
+
+  // Simulated pointer: the mouse stands in for a hand, so elements can be tried
+  // without a camera. The left button is the pinch: click an element to press
+  // it, drag its corner grip to move it.
+  let mouseDown = false;
+  window.addEventListener("mousemove", (e) => {
+    send({ type: "sim_pointer", ...toProjector(e.clientX, e.clientY), pressed: mouseDown });
+  });
+  window.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    mouseDown = true;
+    send({ type: "sim_pointer", ...toProjector(e.clientX, e.clientY), pressed: true });
+  });
+  window.addEventListener("mouseup", (e) => {
+    if (e.button !== 0) return;
+    mouseDown = false;
+    send({ type: "sim_pointer", ...toProjector(e.clientX, e.clientY), pressed: false });
+  });
+  document.addEventListener("mouseleave", () => {
+    send({ type: "sim_pointer", visible: false });
+  });
+  window.addEventListener("resize", () => {
+    drawPattern();
+    drawCursors();
+    reportDisplay();
+  });
+  // Double-click toggles fullscreen, handy once the window is on the projector.
+  window.addEventListener("dblclick", () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen();
+  });
+
+  drawPattern();
+  connect();
+</script>
+</body>
+</html>

@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShadowDesk Shadow Pointer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/ui.css">
+<style>
+  #debug { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .legend i.ring { border-radius: 50%; background: transparent; border: 2px solid #22d3ee; }
+  #toggle-wrap { display: flex; justify-content: center; margin: 14px 0; }
+  #message { margin: 12px 0; }
+  ul.hints { margin: 12px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+  ul.hints li + li { margin-top: 4px; }
+</style>
+</head>
+<body>
+<header class="topbar" data-page="shadow">
+  <span id="state" class="pill">…</span>
+</header>
+<script src="/static/icons.js"></script>
+<script src="/static/ui.js"></script>
+
+<main class="layout">
+  <section class="card">
+    <div class="card-head">
+      <h2>What the detector sees</h2>
+      <div class="legend" aria-label="Colours">
+        <span><i style="background:#e6463c"></i>shadow</span>
+        <span><i style="background:#f2c230"></i>fingers</span>
+        <span><i style="background:#22d3ee"></i>skeleton rig</span>
+        <span><i style="background:#2f86e6"></i>real hand (ignored)</span>
+        <span><i class="ring"></i>fingertip</span>
+      </div>
+    </div>
+    <div class="media">
+      <img id="debug" alt="shadow debug view" hidden>
+      <div class="empty" id="debug-empty">Press Start to see the desk from the projector's point of view.</div>
+    </div>
+    <div class="tiles" style="margin-top:10px">
+      <div class="tile"><div class="label">Detection</div><div class="value" id="st-fps">—</div></div>
+      <div class="tile"><div class="label">Pointer</div><div class="value" id="st-tip">—</div></div>
+      <div class="tile" title="Each hand: which one, its gesture, and whether it's pinching (the left button)">
+        <div class="label">Hands</div><div class="value" id="st-gesture">—</div></div>
+      <div class="tile"><div class="label">Fingers found</div><div class="value" id="st-fingers">—</div></div>
+      <div class="tile"><div class="label">Enters from</div><div class="value" id="st-edge">—</div></div>
+      <div class="tile" title="Shadows without fingers, like your head or shoulder, are ignored">
+        <div class="label">Ignored shapes</div><div class="value" id="st-ignored">—</div></div>
+      <div class="tile"><div class="label">Shadow size</div><div class="value" id="st-area">—</div></div>
+    </div>
+  </section>
+
+  <aside>
+    <section class="card">
+      <h2>Shadow pointer</h2>
+      <div id="message" class="callout">…</div>
+      <div id="toggle-wrap"><button id="toggle" class="primary big" data-icon="play">Start</button></div>
+      <div class="row" style="margin-top:8px">
+        <button id="reference" class="page-only" title="Photograph the empty desk again, e.g. after the room light changed" data-text="Retake reference" data-icon="camera">Retake reference</button>
+        <button id="live" class="page-only" data-text="Live view" data-icon="pointer">Projector to live view</button>
+      </div>
+      <ul class="hints">
+        <li>Calibrate first, and dim the room.</li>
+        <li class="page-only">After starting, keep hands off the desk for a moment while it photographs the empty desk.</li>
+        <li>Open your hand over the desk (fingers spread, or curved into a sideways C) to start the pointer; then point: the cursor follows your fingertip's shadow. Shapes that never show an open hand, like windows or text, never become pointers.</li>
+        <li>Rest the fingertip on an <a href="/elements">element</a> to press it.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>What's on the projector?</h2>
+      <div class="segmented wide" role="group" aria-label="What's on the projector" style="margin-top:2px">
+        <button id="mode-page" data-text="ShadowDesk page" data-icon="window">ShadowDesk page</button>
+        <button id="mode-screen" data-text="Windows apps" data-icon="monitor">Windows apps</button>
+      </div>
+      <div id="screen-box" hidden>
+        <label class="field">Projector display <select id="screen-select"></select></label>
+        <button id="measure" data-text="Measure light" data-icon="sun">Measure projector light</button>
+        <div id="light-state" class="note"></div>
+        <h3>Your hands on Windows</h3>
+        <div class="row">
+          <button id="desk-toggle" data-text="Move windows by hand" data-icon="window">Let my hands move and resize windows (uses the real mouse)</button>
+          <span id="desk-state" class="muted"></span>
+        </div>
+        <p class="note">When on, your fingertip moves the mouse on the projector and a pinch holds the left button:
+          pinch a title bar and move to drag a window, pinch an edge to resize it. Only one hand is followed.
+          Move your real mouse to take over at any time.</p>
+        <p class="note">ShadowDesk watches what the projector shows and predicts how the desk should look, so dark
+          windows aren't mistaken for shadow. Measuring flashes 8 colours for about 5 s, with the ShadowDesk projector
+          page fullscreen on top. Measure again if the room lighting changes. Light themes track best: dark parts of
+          apps get no light, so they can't show a shadow.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <details class="fold" style="border:0; margin:0; padding:0">
+        <summary>Fine-tuning</summary>
+        <label class="slider"><span class="slider-head">Darkness threshold <b id="v-threshold"></b></span>
+          <input type="range" id="threshold" min="0.2" max="0.95" step="0.01"></label>
+        <p class="note">Shadow is anything darker than this fraction of the normal brightness. Lower it if flicker
+          shows up red; raise it if the shadow looks patchy.</p>
+        <label class="slider"><span class="slider-head">Finger width <b id="v-finger_width"></b></span>
+          <input type="range" id="finger_width" min="10" max="120" step="1"></label>
+        <p class="note">About the width of your finger's shadow. Fingers should show yellow and your palm red.</p>
+        <label class="slider"><span class="slider-head">Smallest shadow <b id="v-min_area"></b></span>
+          <input type="range" id="min_area" min="0" max="0.05" step="0.001"></label>
+        <label class="slider"><span class="slider-head">Steadiness <b id="v-min_cutoff"></b></span>
+          <input type="range" id="min_cutoff" min="0.05" max="20" step="0.05"></label>
+        <label class="slider"><span class="slider-head">Responsiveness <b id="v-beta"></b></span>
+          <input type="range" id="beta" min="0" max="0.3" step="0.005"></label>
+        <p class="note">Lower steadiness: less jitter when still. Higher responsiveness: less lag when moving.</p>
+
+        <label class="slider"><span class="slider-head">Shadow depth, apps mode <b id="v-max_shadow_ratio"></b></span>
+          <input type="range" id="max_shadow_ratio" min="0.1" max="0.9" step="0.01"></label>
+        <p class="note">With apps on the projector, a real shadow leaves almost no projector light. Dark shapes that
+          keep more than this much (a window or tab the prediction got slightly wrong) are ignored. Lower it if tabs
+          still show up as hands; raise it if your shadow is ignored.</p>
+
+        <h3>Your real hand</h3>
+        <label class="row" style="font-weight:500"><input type="checkbox" id="ignore_hand"> Ignore my real hand (colour test)</label>
+        <label class="slider"><span class="slider-head">Colour change counted as hand <b id="v-chroma_tolerance"></b></span>
+          <input type="range" id="chroma_tolerance" min="0.02" max="0.3" step="0.01"></label>
+        <p class="note">The camera sees your hand as well as its shadow. Turn this on if the cursor follows your real
+          finger instead of its shadow; if shadow turns blue, raise the colour slider. ShadowDesk page only.</p>
+      </details>
+    </section>
+  </aside>
+</main>
+
+<script>
+  const SLIDERS = ["threshold", "min_area", "min_cutoff", "beta", "finger_width", "chroma_tolerance", "max_shadow_ratio"];
+  let running = false;
+  let ws = null;
+  let touched = 0;  // last time a slider moved, so polling doesn't fight the user
+
+  function fmt(name, v) {
+    if (name === "min_area") return `${(v * 100).toFixed(1)}% of desk`;
+    if (name === "threshold" || name === "chroma_tolerance" || name === "max_shadow_ratio") return v.toFixed(2);
+    if (name === "finger_width") return `${v} px`;
+    return String(v);
+  }
+
+  function render(st) {
+    if (st.running !== running) {
+      running = st.running;
+      const img = $("debug");
+      if (running) img.src = "/api/shadow/debug/stream?t=" + Date.now();
+      else img.removeAttribute("src");
+      img.hidden = !running;
+      $("debug-empty").hidden = running;
+    }
+    const toggle = $("toggle");
+    setIcon(toggle, running ? "stop" : "play", running ? "Stop" : "Start");
+    toggle.className = (running ? "big" : "primary big") + " icon";
+    toggle.disabled = !running && !st.ready;
+    $("reference").disabled = !running || st.capturing_reference;
+
+    // One clear sentence about what's happening, and what to do next.
+    let state, cls, msg;
+    if (st.error) { state = "stopped"; cls = "bad"; msg = `<b>Stopped.</b> ${st.error}`; }
+    else if (!running && !st.ready) { state = "not ready"; cls = "warn"; msg = `<b>Not ready.</b> ${st.not_ready}`; }
+    else if (!running) { state = "stopped"; cls = ""; msg = "<b>Ready.</b> Press Start."; }
+    else if (st.mode === "screen" && st.screen && st.screen.error) {
+      state = "screen capture failed"; cls = "bad"; msg = `<b>Screen capture failed.</b> ${st.screen.error}`;
+    }
+    else if (st.mode === "screen" && st.light.busy) {
+      state = "measuring light"; cls = ""; msg = `<b>Measuring the projector light</b> (${st.light.progress || "starting"})…`;
+    }
+    else if (st.mode === "screen" && !st.has_reference) {
+      state = "needs light"; cls = "warn"; msg = "<b>Measure the projector light first</b> (below).";
+    }
+    else if (st.capturing_reference) {
+      state = "photographing desk"; cls = "";
+      msg = `<b>Photographing the empty desk…</b> keep hands off.${st.note ? ` <span class="muted">(${st.note})</span>` : ""}`;
+    }
+    else if (!st.has_reference) {
+      state = "needs reference"; cls = "warn"; msg = `<b>${st.note || "No reference yet."}</b> Clear the desk and press Retake reference.`;
+    }
+    else {
+      state = "tracking"; cls = "ok";
+      msg = st.tip ? "<b>Tracking.</b> Following your hand."
+        : st.waiting_for_open_hand ? "<b>Show an open hand</b> (fingers spread, or a sideways C) to start the pointer."
+        : "<b>Tracking.</b> Hold an open hand over the desk to start.";
+    }
+    $("state").textContent = state;
+    $("state").className = `pill ${cls}`;
+    $("message").className = `callout ${cls}`;
+    $("message").innerHTML = msg;
+
+    renderMode(st);
+    $("st-fps").textContent = running ? `${st.fps} fps` : "—";
+    $("st-tip").textContent = st.tip ? `${Math.round(st.tip[0])}, ${Math.round(st.tip[1])}` : "—";
+    const hands = st.hands || [];
+    $("st-gesture").innerHTML = hands.length ? hands.map((h) =>
+      `<span class="${h.pressed ? "warn" : "ok"}">${h.side ? h.side + " " : ""}${h.pressed ? "pinch" : h.gesture || "hand"}</span>`
+    ).join(" · ") : "—";
+    $("st-fingers").textContent = hands.length ? hands.map((h) => h.fingers).join(" + ") : "—";
+    $("st-edge").textContent = st.edge || "—";
+    $("st-ignored").textContent = running ? st.ignored : "—";
+    $("st-area").textContent = st.area ? `${st.area.toLocaleString()} px²` : "—";
+
+    if (Date.now() - touched > 1500) {
+      for (const name of SLIDERS) {
+        $(name).value = st.settings[name];
+        $(`v-${name}`).textContent = fmt(name, st.settings[name]);
+      }
+      $("ignore_hand").checked = st.settings.ignore_hand;
+    }
+  }
+
+  async function poll() {
+    try { render(await api("/api/shadow")); } catch { $("state").textContent = "server down"; $("state").className = "pill bad"; }
+    setTimeout(poll, 300);
+  }
+
+  for (const name of SLIDERS) {
+    $(name).addEventListener("input", async () => {
+      touched = Date.now();
+      const v = Number($(name).value);
+      $(`v-${name}`).textContent = fmt(name, v);
+      try { await api("/api/shadow/settings", { method: "POST", body: { [name]: v } }); }
+      catch (e) { toast(e.message, true); }
+    });
+  }
+
+  $("ignore_hand").addEventListener("change", async () => {
+    touched = Date.now();
+    try { await api("/api/shadow/settings", { method: "POST", body: { ignore_hand: $("ignore_hand").checked ? 1 : 0 } }); }
+    catch (e) { toast(e.message, true); }
+  });
+
+  let screensLoaded = false;
+  let wantScreen = false;  // "Windows apps" chosen but no display picked yet
+
+  function renderMode(st) {
+    const screen = st.mode === "screen";
+    if (screen) wantScreen = false;
+    $("mode-page").classList.toggle("active", !(screen || wantScreen));
+    $("mode-screen").classList.toggle("active", !!(screen || wantScreen));
+    $("screen-box").hidden = !(screen || wantScreen);
+    document.querySelectorAll(".page-only").forEach((el) => (el.hidden = screen));
+    if ((screen || wantScreen) && !screensLoaded) loadScreens();
+    const L = st.light;
+    $("measure").disabled = L.busy || !screen;
+    let text = L.busy ? `Measuring: ${L.progress || "starting"}…`
+      : L.measured ? '<span class="ok">Projector light measured.</span>' : "Light not measured yet.";
+    if (L.error) text += `<br><span class="bad">${L.error}</span>`;
+    for (const w of L.warnings) text += `<br><span class="warn">${w}</span>`;
+    if (st.screen) text += `<br>Watching ${st.screen.description}.`;
+    $("light-state").innerHTML = text;
+    const D = st.desk_control;
+    if (D) {
+      $("desk-toggle").classList.toggle("active", D.enabled);
+      $("desk-toggle").disabled = !screen;
+      $("desk-state").innerHTML = !D.enabled ? "off"
+        : D.yielding ? '<span class="warn">paused: you are using the mouse</span>'
+        : D.scaling ? `<span class="ok">scaling ${D.scaling}</span>`
+        : D.button_down ? '<span class="ok">holding the button</span>' : '<span class="ok">on</span>';
+    }
+  }
+
+  async function loadScreens(selectSuggested = true) {
+    screensLoaded = true;
+    try {
+      const r = await api("/api/screens");
+      const sel = $("screen-select");
+      sel.innerHTML = '<option value="">choose the projector…</option>';
+      for (const s of r.screens) {
+        const o = document.createElement("option");
+        o.value = s.index;
+        const fits = s.width === r.projector.width && s.height === r.projector.height;
+        o.textContent = `Display ${s.index}: ${s.width}×${s.height}${s.model ? " · " + s.model : ""}` +
+          `${s.primary ? " · main screen" : ""}${fits ? "" : " · wrong size"}`;
+        o.disabled = !fits;
+        sel.appendChild(o);
+      }
+      if (selectSuggested && r.suggested !== null) sel.value = String(r.suggested);
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function setMode(mode) {
+    const body = { mode };
+    if (mode === "screen" && $("screen-select").value) body.screen = Number($("screen-select").value);
+    try { render(await api("/api/shadow/mode", { method: "POST", body })); }
+    catch (e) {
+      toast(e.message, true);
+      if (mode === "screen") { wantScreen = true; $("screen-box").hidden = false; if (!screensLoaded) loadScreens(); }
+    }
+  }
+
+  $("mode-page").onclick = () => { wantScreen = false; setMode("page"); };
+  $("mode-screen").onclick = () => setMode("screen");
+  $("screen-select").onchange = () => { if ($("screen-select").value) setMode("screen"); };
+  $("desk-toggle").onclick = async () => {
+    const on = !$("desk-toggle").classList.contains("active");
+    try { await api("/api/desk-control", { method: "POST", body: { enabled: on } }); toast(on ? "Your hands now work the mouse and windows." : "Window control off."); }
+    catch (e) { toast(e.message, true); }
+  };
+  $("measure").onclick = async () => {
+    try { render(await api("/api/shadow/light", { method: "POST" })); } catch (e) { toast(e.message, true); }
+  };
+
+  $("toggle").onclick = async () => {
+    try { render(await api(running ? "/api/shadow/stop" : "/api/shadow/start", { method: "POST" })); }
+    catch (e) { toast(e.message, true); }
+  };
+  $("reference").onclick = async () => {
+    try { render(await api("/api/shadow/reference", { method: "POST" })); } catch (e) { toast(e.message, true); }
+  };
+  $("live").onclick = () => {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "set_pattern", pattern: "live" }));
+    toast("Projector switched to live view.");
+  };
+
+  function connect() {
+    ws = new WebSocket(`ws://${location.host}/ws?role=setup`);
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "error") toast(msg.error, true);
+    };
+    ws.onclose = () => setTimeout(connect, 1000);
+  }
+
+  connect();
+  poll();
+</script>
+</body>
+</html>

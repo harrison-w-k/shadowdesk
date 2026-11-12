@@ -1,0 +1,27 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+
+# Private notes and generated code graph
+/IDEAS.md
+/SPEC.md
+/AGENTS.md
+/graphify-out/
+
+# Per-machine data: never commit
+data/calibration.json
+data/settings.json
+data/scenes/
+data/light.npz
+data/google_client.json
+data/google_token.json
+
+# Recorded camera clips (large)
+clips/
+*.mp4
+.env.local
+
+# Local tooling
+.claude/

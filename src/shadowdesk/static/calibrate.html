@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShadowDesk Calibrate</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/ui.css">
+<style>
+  #view { position: relative; width: 100%; background: var(--media); border-radius: 8px; overflow: hidden;
+          aspect-ratio: 16 / 9; touch-action: none; }
+  #view img, #view svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #view.checking svg { cursor: crosshair; }
+  #view .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .handle { cursor: grab; }
+  .handle:active { cursor: grabbing; }
+  /* Magnifier: appears over the corner of the view while a handle is dragged or nudged. */
+  #loupe { position: absolute; width: 170px; height: 170px; border-radius: 8px;
+           border: 2px solid rgba(255, 255, 255, .8); box-shadow: 0 4px 18px rgba(0, 0, 0, .5); pointer-events: none; }
+  ol.flow { margin: 0; padding: 0; list-style: none; counter-reset: s; display: grid; gap: 12px; }
+  ol.flow > li { counter-increment: s; display: grid; grid-template-columns: 24px 1fr; gap: 8px; align-items: start; }
+  ol.flow > li::before { content: counter(s); display: grid; place-items: center; width: 22px; height: 22px;
+    border-radius: 50%; background: var(--line); color: var(--muted); font-size: 12px; font-weight: 700; margin-top: 3px; }
+  ol.flow .row { margin-top: 6px; }
+  #desk-view { margin-top: 10px; }
+</style>
+</head>
+<body>
+<header class="topbar" data-page="calibrate">
+  <span id="cal-state" class="pill">…</span>
+</header>
+<script src="/static/icons.js"></script>
+<script src="/static/ui.js"></script>
+
+<main class="layout">
+  <section class="card">
+    <div class="card-head">
+      <h2>Camera view</h2>
+      <div class="segmented wide" role="group" aria-label="What clicking the view does">
+        <button id="mode-adjust" class="active" data-text="Adjust" data-icon="move">Adjust handles</button>
+        <button id="mode-test" data-text="Test" data-icon="target">Click to test</button>
+      </div>
+    </div>
+    <div id="view">
+      <img id="cam" alt="camera view">
+      <svg id="overlay" xmlns="http://www.w3.org/2000/svg"></svg>
+      <canvas id="loupe" width="170" height="170" hidden></canvas>
+      <div class="empty" id="no-camera">No camera open. Open one on the&nbsp;<a href="/setup">Setup page</a>.</div>
+    </div>
+    <p class="note" id="view-hint">Drag each numbered handle onto the white dot in the middle of the matching marker.
+      A magnifier appears while you drag; arrow keys nudge the last handle (Shift for bigger steps).</p>
+  </section>
+
+  <aside>
+    <section class="card">
+      <h2>Line up the camera with the desk</h2>
+      <ol class="flow">
+        <li><div>Put the markers on the desk.
+          <div class="row"><button id="show-markers" data-text="Show markers" data-icon="crosshair">Show markers</button></div></div></li>
+        <li><div>Place the five handles on them.
+          <div class="row"><button id="auto" class="primary" data-icon="sparkle">Auto-find</button><button id="reset" data-text="Reset" data-icon="undo">Reset</button></div>
+          <div class="row"><button id="rotate" title="Renumber the corners one step clockwise" data-text="Rotate" data-icon="rotate">Rotate numbers</button>
+            <button id="mirror" title="Swap left and right numbering" data-text="Mirror" data-icon="mirror">Mirror</button></div>
+          <p class="note">Use these if the camera is mounted turned or mirrored and the numbers don't match the desk.</p></div></li>
+        <li><div>Save.
+          <div class="row"><button id="save" class="primary" data-text="Save" data-icon="save">Save calibration</button></div></div></li>
+      </ol>
+      <div id="result" class="callout" style="margin-top:14px" hidden></div>
+    </section>
+
+    <section class="card">
+      <h2>Check it</h2>
+      <p class="note" style="margin-top:0">Switch the view to <b>Click to test</b> and click anything: a blue crosshair
+        should land on that spot on the desk, within a few millimetres.</p>
+      <div class="row" style="margin-top:10px"><button id="show-grid" data-text="Show grid" data-icon="grid">Show grid on desk</button></div>
+      <div class="media" id="desk-view">
+        <img id="desk" alt="desk as the projector sees it" hidden>
+        <div class="empty" id="desk-empty">Save a calibration to see the straightened desk.</div>
+      </div>
+      <p class="note">The camera image straightened into projector space. With the grid showing, its lines should be
+        straight and the labels in the right places.</p>
+    </section>
+  </aside>
+</main>
+
+<script>
+  const SVG = "http://www.w3.org/2000/svg";
+  const COLORS = ["#ff3b30", "#ff9500", "#34c759", "#0a84ff", "#bf5af2"];
+  let config = null;
+  let camSize = null;          // [w, h] camera pixels
+  let points = null;           // handle positions, camera px, in marker order
+  let dragging = null;         // index of the handle being dragged
+  let checking = false;
+  let ws = null;
+
+  function send(msg) {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+    else toast("Not connected to the ShadowDesk server.", true);
+  }
+
+  function connect() {
+    ws = new WebSocket(`ws://${location.host}/ws?role=setup`);
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "error") toast(msg.error, true);
+    };
+    ws.onclose = () => setTimeout(connect, 1000);
+  }
+
+  // ---------- handles ----------
+
+  function defaultPoints() {
+    // Markers mapped into the middle 80% of the camera image: a starting guess.
+    const P = config.projector, [w, h] = camSize;
+    return config.markers.map(([x, y]) => [w * (0.1 + 0.8 * x / P.width), h * (0.1 + 0.8 * y / P.height)]);
+  }
+
+  function drawHandles() {
+    const svg = $("overlay");
+    svg.innerHTML = "";
+    if (!points) return;
+    const [w] = camSize;
+    const r = w * 0.016, stroke = w * 0.0025;
+    // Outline joining the corner handles, so a crossed-over handle is obvious.
+    const quad = document.createElementNS(SVG, "polygon");
+    quad.setAttribute("points", points.slice(0, 4).map((p) => p.join(",")).join(" "));
+    quad.setAttribute("fill", "rgba(255,255,255,0.06)");
+    quad.setAttribute("stroke", "rgba(255,255,255,0.7)");
+    quad.setAttribute("stroke-width", stroke);
+    quad.setAttribute("stroke-dasharray", `${stroke * 4} ${stroke * 3}`);
+    svg.appendChild(quad);
+    points.forEach(([x, y], i) => {
+      const g = document.createElementNS(SVG, "g");
+      g.setAttribute("class", "handle");
+      g.dataset.index = i;
+      g.innerHTML = `
+        <circle cx="${x}" cy="${y}" r="${r}" fill="rgba(0,0,0,0.15)" stroke="${COLORS[i]}" stroke-width="${stroke * 1.5}"/>
+        <line x1="${x - r}" y1="${y}" x2="${x + r}" y2="${y}" stroke="${COLORS[i]}" stroke-width="${stroke}"/>
+        <line x1="${x}" y1="${y - r}" x2="${x}" y2="${y + r}" stroke="${COLORS[i]}" stroke-width="${stroke}"/>
+        <text x="${x + r * 1.2}" y="${y - r * 1.1}" fill="${COLORS[i]}" font-size="${r * 1.6}"
+          font-weight="700" stroke="#000" stroke-width="${stroke * 0.8}" paint-order="stroke">${i + 1}</text>`;
+      svg.appendChild(g);
+    });
+  }
+
+  function toCamera(ev) {
+    const svg = $("overlay");
+    const pt = svg.createSVGPoint();
+    pt.x = ev.clientX; pt.y = ev.clientY;
+    const p = pt.matrixTransform(svg.getScreenCTM().inverse());
+    return [Math.min(Math.max(p.x, 0), camSize[0]), Math.min(Math.max(p.y, 0), camSize[1])];
+  }
+
+  $("overlay").addEventListener("pointerdown", async (ev) => {
+    if (!camSize) return;
+    const handle = ev.target.closest(".handle");
+    if (handle && !checking) {
+      dragging = Number(handle.dataset.index);
+      $("overlay").setPointerCapture(ev.pointerId);
+      ev.preventDefault();
+      $("loupe").hidden = false;
+      drawLoupe();
+    } else if (checking) {
+      const [x, y] = toCamera(ev);
+      try {
+        const r = await api("/api/calibration/map", { method: "POST", body: { x, y } });
+        toast(r.inside
+          ? `Crosshair shown at projector (${Math.round(r.x)}, ${Math.round(r.y)}). Does it land on the spot you clicked?`
+          : `That point is outside the projected area (${Math.round(r.x)}, ${Math.round(r.y)}).`, !r.inside);
+      } catch (e) { toast(e.message, true); }
+    }
+  });
+  $("overlay").addEventListener("pointermove", (ev) => {
+    if (dragging === null) return;
+    points[dragging] = toCamera(ev);
+    drawHandles();
+  });
+  $("overlay").addEventListener("pointerup", () => {
+    dragging = null;
+    hideLoupeSoon();
+  });
+
+  function hideLoupeSoon() {
+    clearTimeout(hideLoupeSoon.timer);
+    hideLoupeSoon.timer = setTimeout(() => { if (dragging === null) $("loupe").hidden = true; }, 1200);
+  }
+
+  // Arrow keys nudge the last-dragged handle by one camera pixel.
+  let lastHandle = null;
+  $("overlay").addEventListener("pointerdown", (ev) => {
+    const h = ev.target.closest(".handle");
+    if (h) lastHandle = Number(h.dataset.index);
+  });
+  window.addEventListener("keydown", (ev) => {
+    if (lastHandle === null || !points) return;
+    const step = ev.shiftKey ? 10 : 1;
+    const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[ev.key];
+    if (!d) return;
+    ev.preventDefault();
+    points[lastHandle] = [points[lastHandle][0] + d[0], points[lastHandle][1] + d[1]];
+    drawHandles();
+    $("loupe").hidden = false;
+    drawLoupeAt(lastHandle);
+    hideLoupeSoon();
+  });
+
+  function drawLoupeAt(i) {
+    const img = $("cam"), c = $("loupe"), ctx = c.getContext("2d");
+    if (!points || !img.naturalWidth) return;
+    const [x, y] = points[i];
+    // Sit in the corner opposite the handle, so the magnifier never covers it.
+    const right = x < camSize[0] / 2, bottom = y < camSize[1] / 2;
+    c.style.left = right ? "" : "10px";
+    c.style.right = right ? "10px" : "";
+    c.style.top = bottom ? "" : "10px";
+    c.style.bottom = bottom ? "10px" : "";
+    const zoom = 4, half = c.width / zoom / 2;
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = "#121212";
+    ctx.fillRect(0, 0, c.width, c.height);
+    try {
+      ctx.drawImage(img, x - half, y - half, half * 2, half * 2, 0, 0, c.width, c.height);
+    } catch (e) { /* frame not decodable yet */ }
+    ctx.strokeStyle = COLORS[i];
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(c.width / 2, 0); ctx.lineTo(c.width / 2, c.height);
+    ctx.moveTo(0, c.height / 2); ctx.lineTo(c.width, c.height / 2);
+    ctx.stroke();
+  }
+
+  function drawLoupe() {
+    if (dragging === null) return;
+    drawLoupeAt(dragging);
+    requestAnimationFrame(drawLoupe);
+  }
+
+  // ---------- buttons ----------
+
+  $("show-markers").onclick = () => send({ type: "set_pattern", pattern: "corners" });
+  $("show-grid").onclick = () => send({ type: "set_pattern", pattern: "grid" });
+
+  $("auto").onclick = async () => {
+    try {
+      points = (await api("/api/calibration/detect", { method: "POST" })).camera_points;
+      drawHandles();
+      toast("Found 5 markers. Check the numbers match the ones on the desk; zoom in and nudge if needed.");
+    } catch (e) { toast(e.message, true); }
+  };
+
+  // Renumber corners 1-4 one step clockwise (camera mounted rotated).
+  $("rotate").onclick = () => {
+    if (!points) return;
+    points = [points[3], points[0], points[1], points[2], points[4]];
+    drawHandles();
+  };
+  // Swap left and right (camera image mirrored).
+  $("mirror").onclick = () => {
+    if (!points) return;
+    points = [points[1], points[0], points[3], points[2], points[4]];
+    drawHandles();
+  };
+  $("reset").onclick = () => { if (camSize) { points = defaultPoints(); drawHandles(); } };
+
+  $("save").onclick = async () => {
+    if (!points) return toast("Open a camera first.", true);
+    try {
+      const cal = await api("/api/calibration", { method: "POST", body: { camera_points: points } });
+      showCalibration(cal);
+      toast("Calibration saved.");
+    } catch (e) { toast(e.message, true); }
+  };
+
+  function setChecking(on) {
+    checking = on;
+    $("mode-test").classList.toggle("active", on);
+    $("mode-adjust").classList.toggle("active", !on);
+    $("view").classList.toggle("checking", on);
+    $("view-hint").textContent = on
+      ? "Click a spot in the camera view: a blue crosshair appears there on the desk. Does it land where you clicked?"
+      : "Drag each numbered handle onto the white dot in the middle of the matching marker. A magnifier appears " +
+        "while you drag; arrow keys nudge the last handle (Shift for bigger steps).";
+  }
+  $("mode-adjust").onclick = () => setChecking(false);
+  $("mode-test").onclick = () => setChecking(true);
+
+  function showCalibration(cal) {
+    if (!cal.calibrated) {
+      $("cal-state").textContent = "not calibrated";
+      $("cal-state").className = "pill warn";
+      $("result").hidden = true;
+      return;
+    }
+    const e = cal.reprojection_error;
+    const cls = e < 1.5 ? "ok" : e < 3 ? "warn" : "bad";
+    const verdict = e < 1.5 ? "Good" : e < 3 ? "Acceptable" : "Poor: re-check the handles";
+    $("cal-state").textContent = `calibrated · ${e.toFixed(2)} px`;
+    $("cal-state").className = "pill " + cls;
+    const r = $("result");
+    r.hidden = false;
+    r.className = "callout " + cls;
+    r.innerHTML = `<b>${verdict}:</b> ${e.toFixed(2)} px error. Made with camera ${cal.camera_index ?? "?"} at
+      ${cal.camera_size[0]}×${cal.camera_size[1]}; reopen it at that size to use it.`;
+    $("desk").src = "/api/calibration/warped/stream?t=" + Date.now();
+    $("desk").hidden = false;
+    $("desk-empty").hidden = true;
+  }
+
+  // ---------- start ----------
+
+  async function waitForCamera() {
+    const st = await api("/api/camera").catch(() => null);
+    if (!st || !st.open || !st.width) {
+      $("no-camera").hidden = false;
+      setTimeout(waitForCamera, 1000);
+      return;
+    }
+    $("no-camera").hidden = true;
+    camSize = [st.width, st.height];
+    $("view").style.aspectRatio = `${st.width} / ${st.height}`;
+    $("overlay").setAttribute("viewBox", `0 0 ${st.width} ${st.height}`);
+    $("overlay").setAttribute("preserveAspectRatio", "none");
+    $("cam").src = "/api/camera/stream?t=" + Date.now();
+    const cal = await api("/api/calibration");
+    const sameCamera = cal.calibrated && cal.camera_size[0] === st.width && cal.camera_size[1] === st.height;
+    points = sameCamera ? cal.camera_points : defaultPoints();
+    drawHandles();
+    if (cal.calibrated && !sameCamera) {
+      toast(`The saved calibration is for a ${cal.camera_size.join("×")} camera image; this one is ${st.width}×${st.height}. Recalibrate.`, true);
+    }
+  }
+
+  (async () => {
+    config = await api("/api/config");
+    connect();
+    showCalibration(await api("/api/calibration"));
+    waitForCamera();
+  })();
+</script>
+</body>
+</html>

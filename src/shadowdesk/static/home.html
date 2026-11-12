@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShadowDesk</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/ui.css">
+<style>
+  .home { max-width: 980px; margin: 0 auto; padding: 28px 20px 48px; }
+  .home h1 { margin: 0 0 4px; font-size: 24px; }
+  .home > .note { margin: 0 0 20px; font-size: 14px; }
+  .steps-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+  a.go { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; text-decoration: none; color: inherit; }
+  a.go:hover { border-color: var(--accent); }
+  a.go p { grid-column: 2; }
+  a.go .num { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+              background: var(--bg); font-weight: 650; }
+  a.go.done .num { background: var(--ok); color: #fff; }
+  a.go h2 { align-self: center; margin: 0; }
+  a.go p { margin: 0; color: var(--muted); font-size: 13px; }
+  .extra { margin-top: 22px; }
+</style>
+</head>
+<body>
+<header class="topbar" data-page="home"></header>
+<script src="/static/icons.js"></script>
+<script src="/static/ui.js"></script>
+
+<main class="home">
+  <h1>ShadowDesk</h1>
+  <p class="note">Set up once, top to bottom. Each step turns green when it's done.</p>
+  <div class="steps-grid">
+    <a class="card go" id="go-setup" href="/setup"><span class="num">1</span><h2>Setup</h2>
+      <p>Open the projector window and the camera that looks at the desk.</p></a>
+    <a class="card go" id="go-calibrate" href="/calibrate"><span class="num">2</span><h2>Calibrate</h2>
+      <p>Line the camera up with the desk so a point on the desk is the same point on the projector.</p></a>
+    <a class="card go" id="go-shadow" href="/shadow"><span class="num">3</span><h2>Shadow pointer</h2>
+      <p>Start tracking your hand's shadow, and choose what the projector shows.</p></a>
+    <a class="card go" id="go-elements" href="/elements"><span class="num">4</span><h2>Elements</h2>
+      <p>Lay out buttons and widgets on the desk, pick the look, and connect your calendar and weather.</p></a>
+    <a class="card go" id="go-airtouch" href="/airtouch"><span class="num">5</span><h2>Airtouch</h2>
+      <p>Optional: swipe in the air in front of your computer's webcam to run actions.</p></a>
+  </div>
+  <p class="note extra">The <a href="/projector">projector page</a> is what goes on the projector itself.</p>
+</main>
+
+<script>
+  // The same "done" checks as the top bar's steps.
+  (async function poll() {
+    try {
+      const h = await api("/api/health");
+      for (const s of STEPS) $("go-" + s.page).classList.toggle("done", !!s.done(h));
+    } catch { /* server restarting */ }
+    setTimeout(poll, 2000);
+  })();
+</script>
+</body>
+</html>
