@@ -1,13 +1,13 @@
-ShadowDesk (working name)
+# ShadowDesk
 
 A Windows desktop app that turns your desk into a touchless interface. A projector paints controls onto the desk, a camera watches the shadow your hand casts, and that shadow acts as the mouse. Zones you draw on the projected surface can be bound to actions (open an app, send a keystroke, switch scenes).
 
-Status: spec written, no code yet. Start at milestone 0.
+## Quick start
 
-Quick start (once milestone 0 exists)
-
+```bash
 uv sync
 uv run python -m shadowdesk --width 1920 --height 1080   # your projector's native resolution
+```
 
 
 Then work through the four pages (links at the top of each):
